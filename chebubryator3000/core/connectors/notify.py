@@ -13,7 +13,7 @@ from chebubryator3000.core.errors import ConnectorError
 from chebubryator3000.core.notifications import NotificationService
 from chebubryator3000.core.risk import Effect
 
-CHANNELS: tuple[str, ...] = ("web", "cli", "telegram")
+CHANNELS: tuple[str, ...] = ("web", "cli", "telegram")  # внешний канал — коннектор channels.py (FR-UI-009)
 SCAN_LIMIT = 300
 
 

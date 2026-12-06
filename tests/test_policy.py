@@ -13,7 +13,7 @@ from chebubryator3000.core.decisions import DecisionLedger
 from chebubryator3000.core.errors import HumanOnly, PolicyAskRequired, ValidationError
 from chebubryator3000.core.events import Actor, EventBus, EventLog
 from chebubryator3000.core.identity import IdentityService, Principal, ProjectService
-from chebubryator3000.core.interactions import InteractionService, SessionGrants
+from chebubryator3000.core.interactions import InteractionService, SessionGrants, grant_matcher
 from chebubryator3000.core.policy.commands import classify
 from chebubryator3000.core.policy.engine import PolicyContext, PolicyEngine, resolve_effect
 from chebubryator3000.core.policy.model import ALLOW, ASK, DENY, MODE_AUTO, MODE_DEFAULT, MODE_PLAN, PermissionRule, PolicyRequest
@@ -23,8 +23,9 @@ from chebubryator3000.core.risk import Effect, RiskLevel
 from chebubryator3000.core.sessions import SessionService
 from chebubryator3000.core.storage import open_database
 from chebubryator3000.core.telemetry.audit import AuditLog
-from chebubryator3000.core.tools.base import CallAspects
+from chebubryator3000.core.tools.base import CallAspects, ToolContext
 from tests.support import async_test
+from tests.test_tools import registry
 
 HUMAN = Actor("human", "pr_owner", "Владелец")
 AGENT = Actor("agent", "pr_agent", "Агент")
@@ -71,6 +72,25 @@ def test_rules_table_gives_expected_decisions(workdir):
     assert all(r.ok for r in results), "\n" + "\n".join(r.line() for r in results if not r.ok)
     report = format_report(results)
     assert "60/60" in report
+
+
+def test_input_into_an_interactive_session_is_checked_as_a_command(workdir):
+    """Ввод в интерактивную сессию политика видит как shell-команду (FR-CORE-027, I-09): запрет не обойти, набрав команду
+    в запущенном shell; неразборчивый ввод — неизвестный риск, удаление вне рабочей области — всегда человек; образец
+    гранта «на сессию» — первые слова ввода, а не вся сессия."""
+    ctx = ToolContext(run_id="run_1", session_id="ses_policy", task_id=None, cwd=workdir, actor=AGENT)
+    engine = PolicyEngine(builtin_rules=[rule(DENY, ["shell"], match=["git push origin main*"], text="Прямая запись в основную ветку")])
+    typed = registry().policy_request("shell", {"job_id": "job_1", "input": "git push origin main"}, ctx)
+    assert typed.aspects.command == "git push origin main" and typed.risk_class == "execute" and typed.sandbox_required
+    denied = engine.decide(typed, context(workdir))
+    assert denied.effect == DENY and denied.reasons[0]["code"] == "rule.deny" and "Прямая запись в основную ветку" in denied.reasons[0]["text"]
+    code = registry().policy_request("shell", {"job_id": "job_1", "input": "import os"}, ctx)
+    assert code.aspects.effect == Effect.MODIFY and code.aspects.risk_level == RiskLevel.UNKNOWN
+    assert engine.decide(code, context(workdir)).reasons[0]["code"] == "risk.level"
+    removal = engine.decide(registry().policy_request("shell", {"job_id": "job_1", "input": "rm -rf ../build"}, ctx), context(workdir))
+    assert removal.effect == ASK and removal.reasons[0]["code"] == "risk.destroy" and not removal.grantable
+    assert grant_matcher({"tool": "shell", "args": {"job_id": "job_1", "input": "import os"}}) == "shell:import os"
+    assert grant_matcher({"tool": "shell", "args": {"command": "git status"}}) == "shell:git status"
 
 
 def test_classifier_sees_through_wrappers(workdir):

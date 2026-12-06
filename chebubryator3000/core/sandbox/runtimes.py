@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import shutil
 import struct
 import sys
@@ -76,6 +77,7 @@ class ExecSpec:
     name: str = ""
     run_id: str | None = None
     secrets: dict[str, str] = field(default_factory=dict)  # только для фазы настройки (M2), не журналируется
+    tty: bool = False  # интерактивная сессия: терминал и открытый ввод (FR-CORE-027)
 
 
 def default_profile(platform: str | None = None) -> str:
@@ -88,20 +90,16 @@ def default_profile(platform: str | None = None) -> str:
     return "bash"
 
 
-def wrap_command(command: str, profile: str, *, pwd_expr: str = '"$PWD"') -> str:
+def wrap_command(command: str, profile: str, *, pwd_expr: str = '"$PWD"', marker: bool = True) -> str:
     """Добавить хвост: вернуть код выхода самой команды и напечатать финальный каталог в **stderr** последней строкой.
 
     Каталог идёт отдельным потоком, чтобы stdout команды оставался байтово тем же (``cd`` сохраняется для успешных
-    foreground-команд, FR-CORE-019)."""
+    foreground-команд, FR-CORE-019). ``marker=False`` — без строки каталога: интерактивной сессии она только мешает."""
     command = command.rstrip()
+    line = "[Console]::Error.WriteLine('" + CWD_MARKER + "' + (Get-Location).Path)\n" if profile == "pwsh" else "printf '" + CWD_MARKER + "%s\\n' " + pwd_expr + " >&2\n"
     if profile == "pwsh":
-        return (
-            f"{command}\n"
-            "$__b = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }\n"
-            "[Console]::Error.WriteLine('" + CWD_MARKER + "' + (Get-Location).Path)\n"
-            "exit $__b"
-        )
-    return f"{command}\n__b=$?\nprintf '" + CWD_MARKER + "%s\\n' " + pwd_expr + " >&2\nexit $__b"
+        return f"{command}\n" + "$__b = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }\n" + (line if marker else "") + "exit $__b"
+    return f"{command}\n__b=$?\n" + (line if marker else "") + "exit $__b"
 
 
 def split_marker(stdout: str, stderr: str = "") -> tuple[str, str, str | None]:
@@ -162,6 +160,14 @@ class Runtime:
         """Профиль shell внутри рантайма: по умолчанию тот, что выбрали; рантайм может заменить его своим."""
         return requested
 
+    def terminal(self) -> bool:
+        """Умеет ли рантайм выделить команде терминал (FR-CORE-027); нет — ввод идёт каналом."""
+        return False
+
+    def to_host(self, marker: str) -> str:
+        """Каталог после команды — в путь хоста (FR-CORE-019); рантаймы с другой файловой системой переводят его."""
+        return marker
+
     def release(self) -> None:
         """После запуска процесса: закрыть то, что было нужно только для старта."""
 
@@ -211,7 +217,12 @@ class LocalRuntime(Runtime):
         cwd.mkdir(parents=True, exist_ok=True)
         # Git Bash печатает /c/…: просим Windows-путь, чтобы каталог сессии сохранился как путь хоста
         pwd_expr = '"$(pwd -W 2>/dev/null || pwd)"' if self.windows and spec.profile != "pwsh" else '"$PWD"'
+        if spec.tty and self.terminal():
+            return ["script", "-qec", shlex.join([*shell, wrap_command(spec.command, spec.profile, marker=False)])], cwd, env
         return [*shell, wrap_command(spec.command, spec.profile, pwd_expr=pwd_expr)], cwd, env
+
+    def terminal(self) -> bool:
+        return not self.windows and shutil.which("script") is not None
 
     def detail(self) -> dict[str, Any]:
         return {"runtime": self.name, "isolated": False}
@@ -281,7 +292,7 @@ class ContainerRuntime(Runtime):
             self.binary,
             "run",
             "--rm",
-            "-i",
+            *(["-it"] if spec.tty else ["-i"]),
             "--name",
             name,
             "--label",
@@ -312,10 +323,13 @@ class ContainerRuntime(Runtime):
         argv.append(self.image)
         profile = spec.profile if spec.profile in PROFILES else "bash"
         if profile == "pwsh":
-            argv += ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", wrap_command(spec.command, profile)]
+            argv += ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", wrap_command(spec.command, profile, marker=not spec.tty)]
         else:
-            argv += [profile, "-c", wrap_command(spec.command, profile)]
+            argv += [profile, "-c", wrap_command(spec.command, profile, marker=not spec.tty)]
         return argv, None, {}
+
+    def terminal(self) -> bool:
+        return True
 
     async def kill(self, spec: ExecSpec, process: asyncio.subprocess.Process) -> None:
         """Убить клиент недостаточно — контейнер живёт; снимаем его по имени вместе с потомками."""
@@ -453,8 +467,14 @@ class BubblewrapRuntime(Runtime):
         limits = ["prlimit", f"--as={memory}", f"--nproc={spec.pids_limit}"] if shutil.which("prlimit") else []
         profile = spec.profile if spec.profile in PROFILES else "bash"
         shell = [profile, "-c"] if profile != "pwsh" else ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
-        argv += ["--", "env", "-i", *(_flatten(sandbox_env(spec.env, local=False))), *limits, *shell, wrap_command(spec.command, profile)]
+        tail = [*shell, wrap_command(spec.command, profile, marker=not spec.tty)]
+        if spec.tty:
+            tail = ["script", "-qefc", shlex.join(tail), "/dev/null"]
+        argv += ["--", "env", "-i", *(_flatten(sandbox_env(spec.env, local=False))), *limits, *tail]
         return argv
+
+    def terminal(self) -> bool:
+        return True
 
     def build(self, spec: ExecSpec) -> tuple[list[str], Path | None, dict[str, str]]:
         self.release()
@@ -526,18 +546,29 @@ class WslRuntime(Runtime):
         """В дистрибутиве WSL нет PowerShell: команды хоста Windows выполняет bash (FR-SBX-010, NFR-001)."""
         return "bash" if requested == "pwsh" else requested
 
+    def terminal(self) -> bool:
+        return True
+
+    def to_host(self, marker: str) -> str:
+        prefix = self.mount_root + "/"
+        rest = marker[len(prefix) :]
+        if not marker.startswith(prefix) or len(rest) < 3 or rest[1] != "/":
+            return marker
+        return f"{rest[0].upper()}:/{rest[2:]}"
+
     def _launch(self, workspace: str, cwd: str, spec: ExecSpec) -> list[str]:
         """Команда запуска в WSL: пути уже в файловой системе дистрибутива, фильтр открывает оболочка (``exec 9< файл``)."""
         while len(self._filters) >= self.KEEP_FILTERS:  # старшие уже прочитаны — закрыть
             self._filters.popleft().close()
         self._filters.append(_filter_file())
         inner = BubblewrapRuntime().command(
-            ExecSpec(spec.command, spec.profile, Path(workspace), Path(cwd), "workspace-write" if spec.isolation != "read-only" else "read-only", spec.network, spec.env, spec.cpus, spec.memory, spec.pids_limit, spec.name, spec.run_id, spec.secrets),
+            ExecSpec(spec.command, spec.profile, Path(workspace), Path(cwd), "workspace-write" if spec.isolation != "read-only" else "read-only", spec.network, spec.env, spec.cpus, spec.memory, spec.pids_limit, spec.name, spec.run_id, spec.secrets, spec.tty),
             seccomp_fd=9,
             resolve=False,
         )
         script = f"exec 9< {shell_quote(self.to_wsl(Path(self._filters[-1].name)), 'bash')} && exec " + " ".join(shell_quote(part, "bash") for part in inner)
-        return ["wsl.exe", *(["-d", self.distro] if self.distro else []), "--", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", script]
+        # --exec: без оболочки дистрибутива — иначе та раскрывает $? и $HOME в тексте команды до песочницы
+        return ["wsl.exe", *(["-d", self.distro] if self.distro else []), "--exec", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", script]
 
     def build(self, spec: ExecSpec) -> tuple[list[str], Path | None, dict[str, str]]:
         workspace = (spec.workspace or Path.cwd()).resolve()

@@ -1,5 +1,5 @@
 // Диалог (FR-UI-003, FR-UI-007, FR-UI-016, FR-UI-025): журнал сессии живым потоком, отправка, коррекция и остановка
-// хода, очередь, вложения, режим и модель, откат, повтор, ветвление, восстановление файлов, «почему» и правила.
+// хода, очередь, вложения, голосовой ввод, режим и модель, откат, повтор, ветвление, восстановление файлов, «почему» и правила.
 // Весь текст от ядра — только текстContent (FR-CTX-008).
 import { admin, confirmDialog, details, download, el, get, guard, modal, navigate, on, plain, post, register, short, shown, state, toast, when } from '../lib.js';
 import { interactionText, pendingCard } from './interactions.js';
@@ -18,6 +18,7 @@ let known = new Map(); // показанные запросы по иденти�
 register({
   id: 'chat', title: 'Диалог', order: 10, group: '',
   render: async (params) => {
+    stopVoice();
     const list = el('div', {});
     const showClosed = el('input', { type: 'checkbox', onchange: () => refreshSessions() });
     const aside = el('aside', { class: 'sessions' }, el('div', { class: 'row' }, el('button', { class: 'btn small', onclick: () => newSession(), text: '+ новая сессия' })), el('label', { class: 'check' }, showClosed, 'и закрытые'), list);
@@ -174,7 +175,8 @@ async function drawBar() {
 
 // --- поле ввода -----------------------------------------------------------------------------------------------------------
 function drawCompose() {
-  const text = el('textarea', { dataset: { field: 'message' }, rows: 2, placeholder: 'Напишите сообщение' });
+  stopVoice();
+  const text = el('textarea', { dataset: { field: 'message' }, rows: 2, placeholder: 'Напишите сообщение или надиктуйте' });
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   const file = el('input', { type: 'file', multiple: true, hidden: true, onchange: async () => {
     for (const item of file.files) {
@@ -190,6 +192,7 @@ function drawCompose() {
     drawAttachments();
   } });
   const attachButton = el('button', { class: 'btn', title: 'Вложить файлы — агент прочитает их инструментами', onclick: () => file.click(), text: 'вложить' });
+  const mic = el('button', { class: 'btn', title: 'Голосовой ввод: нажмите и говорите — речь превратится в текст в этом поле (распознавание делает браузер)', onclick: () => toggleVoice(text, mic), text: 'голос' });
   const chips = el('span', {});
   const drawAttachments = () => chips.replaceChildren(...ws.attachments.map((path, index) => el('span', { class: 'attach' }, short(path.split('/').pop(), 28), el('button', { class: 'btn link', title: 'Убрать', onclick: () => { ws.attachments.splice(index, 1); drawAttachments(); }, text: '×' }))));
   const sendButton = el('button', { class: 'btn primary', onclick: () => send(), text: 'Отправить' });
@@ -208,10 +211,54 @@ function drawCompose() {
       return drawState();
     }, text: 'продолжить с того же места' }),
     el('button', { class: 'btn small danger', onclick: () => stopRun(), text: 'отменить прерванный ход' }));
-  ws.compose.replaceChildren(el('div', { class: 'row main' }, attachButton, file, text, sendButton, stop), chips, steerRow, resumeRow, queue, hint);
+  ws.compose.replaceChildren(el('div', { class: 'row main' }, attachButton, file, mic, text, sendButton, stop), chips, steerRow, resumeRow, queue, hint);
   Object.assign(ws, { text, sendButton, stop, steer, steerButton, steerRow, resumeRow, hint, queue, drawAttachments });
   drawAttachments();
   drawState();
+}
+
+// --- голосовой ввод ------------------------------------------------------------------------------------------------------
+// Распознавание делает браузер (Web Speech API): на ядро приходит только готовый текст в поле ввода.
+let voice = null; // идущая запись: { recognition, base, final, interim, text, mic }
+
+function stopVoice() {
+  if (!voice) return;
+  const current = voice;
+  voice = null;
+  try { current.recognition.stop(); } catch (err) { /* браузер уже закрыл запись */ }
+  current.mic.textContent = 'голос';
+  current.mic.classList.remove('primary');
+}
+
+function toggleVoice(text, mic) {
+  if (voice) return stopVoice();
+  const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognizer) return toast('Браузер не распознаёт речь: откройте интерфейс в Edge или Chrome', 'warn');
+  const recognition = new Recognizer();
+  recognition.lang = 'ru-RU';
+  recognition.interimResults = true;
+  recognition.continuous = true;
+  voice = { recognition, base: text.value, final: '', interim: '', text, mic };
+  recognition.onstart = () => { mic.textContent = 'говорю…'; mic.classList.add('primary'); };
+  recognition.onresult = (event) => {
+    if (!voice || voice.recognition !== recognition) return;
+    let final = '', interim = '';
+    for (let index = 0; index < event.results.length; index++) { if (event.results[index].isFinal) final += event.results[index][0].transcript; else interim += event.results[index][0].transcript; }
+    Object.assign(voice, { final, interim });
+    voice.text.value = (voice.base + final + interim).trimStart();
+  };
+  recognition.onerror = (event) => {
+    const messages = { 'not-allowed': 'Доступ к микрофону запрещён — разрешите его для этой страницы', 'service-not-allowed': 'Браузер не разрешает запись речи на этой странице', 'audio-capture': 'Микрофон не найден', network: 'Браузер не смог связаться со службой распознавания речи — проверьте сеть или прокси' };
+    if (messages[event.error]) toast(messages[event.error], 'warn');
+    if (!['no-speech', 'aborted'].includes(event.error)) stopVoice();
+  };
+  // Браузер закрывает запись после паузы: пока кнопку не нажали ещё раз, слушаем дальше
+  recognition.onend = () => {
+    if (!voice || voice.recognition !== recognition) return;
+    Object.assign(voice, { base: text.value, final: '', interim: '' });
+    try { recognition.start(); } catch (err) { stopVoice(); }
+  };
+  try { recognition.start(); } catch (err) { stopVoice(); toast('Не удалось начать запись — нажмите ещё раз', 'warn'); }
 }
 
 /** Остановить идущий ход или отменить прерванный перезапуском: в обоих случаях сессия освобождается. */
@@ -238,6 +285,7 @@ async function drawState() {
 }
 
 async function send() {
+  stopVoice();
   const body = ws.text.value.trim();
   if (!body || !state.session) return;
   if (body[0] === '/') { ws.text.value = ''; return command(body); }

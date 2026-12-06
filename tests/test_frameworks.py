@@ -671,6 +671,24 @@ async def test_synthesizer_returns_a_draft_that_still_needs_owner_approval(isola
 
 
 @async_test
+async def test_a_draft_with_violations_goes_back_to_the_model_for_a_fix(isolated_home):
+    """Черновик с нарушениями возвращается модели с перечнем нарушений, и исправленный регистрируется; модель получает
+    полную схему манифеста и образец — иначе настоящая модель выдумывает поля (FR-FW-008)."""
+    core, server = await core_of(isolated_home)
+    try:
+        registry = core.frameworks
+        server.enqueue(gw.text('{"manifest": {"id": "Bad", "control": {"permissions": ["read"]}}}'))
+        server.enqueue(gw.text(json.dumps({"manifest": manifest_of(id="fixed", name="Исправленный")}, ensure_ascii=False)))
+        framework, violations = await registry.synthesize("сначала анализ, потом реализация и ревью", gateway=core.gateway, by=AGENT)
+        assert framework is not None and framework.id == "fixed" and violations == [] and framework.status == "draft" and registry.get("Bad") is None
+        first, second = server.requests[-2]["messages"], server.requests[-1]["messages"]
+        assert len(server.requests) == 2 and '"kind"' in first[0]["content"] and '"control"' in first[0]["content"] and '"strict-gitflow"' in first[0]["content"] and "known" not in first[0]["content"]  # схема без описаний и образец — в системном сообщении
+        assert [message["role"] for message in second] == ["system", "user", "assistant", "user"] and "Bad" in second[2]["content"] and "не прошёл проверку" in second[3]["content"] and "permissions" in second[3]["content"]
+    finally:
+        await finish(core, server)
+
+
+@async_test
 async def test_deterministic_validators_check_the_result_without_a_model(isolated_home, workdir):
     """Детерминированные проверки манифеста (FR-FW-017): команда по коду выхода с JSON-отчётом и условием над отчётом,
     наличие файлов, JSON Schema, регулярное выражение — всё решает код, без единого вызова модели."""

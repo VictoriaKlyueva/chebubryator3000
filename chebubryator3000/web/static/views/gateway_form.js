@@ -30,6 +30,7 @@ export function gatewayForm(describe, values = {}) {
   const key = el('input', { type: 'password', dataset: { field: 'key' }, autocomplete: 'new-password', spellcheck: 'false' });
   const model = el('input', { type: 'text', dataset: { field: 'model' }, spellcheck: 'false', list: 'model-options', placeholder: 'имя модели у провайдера' });
   const modelOptions = el('datalist', { id: 'model-options' });
+  const strongModel = el('input', { type: 'text', dataset: { field: 'strong_model' }, spellcheck: 'false', list: 'model-options', placeholder: 'та же модель' });
   const embedProvider = el('input', { type: 'text', dataset: { field: 'embed_provider' }, spellcheck: 'false', placeholder: 'тот же провайдер' });
   const embedModel = el('input', { type: 'text', dataset: { field: 'embed_model' }, spellcheck: 'false', placeholder: 'необязательно' });
   const window = el('input', { type: 'number', dataset: { field: 'context_window' }, step: '1', placeholder: 'по умолчанию у провайдера' });
@@ -46,6 +47,7 @@ export function gatewayForm(describe, values = {}) {
     const spec = current();
     url.value = spec.base_url || '';
     model.value = spec.default_model || '';
+    strongModel.value = '';
   };
   const sync = () => {
     const spec = current();
@@ -81,8 +83,9 @@ export function gatewayForm(describe, values = {}) {
     urlField,
     el('div', { class: 'field' }, el('label', { text: 'Ключ провайдера' }), key, keyHint, keyState),
     el('div', { class: 'field' }, el('label', { text: 'Модель' }), model, modelOptions, el('div', { class: 'hint', text: 'Имя модели у провайдера. «Проверить адрес и ключ» покажет список моделей этого ключа.' })),
-    el('details', {}, el('summary', { text: 'Дополнительно: эмбеддинги, окно контекста, лимит вывода, бюджет' }),
+    el('details', {}, el('summary', { text: 'Дополнительно: модель сложных задач, эмбеддинги, окно контекста, лимит вывода, бюджет' }),
       el('div', { class: 'grid2' },
+        el('div', { class: 'field' }, el('label', { text: 'Модель сложных задач' }), strongModel, el('div', { class: 'hint', text: 'Синтез фреймворков и рассуждения. Пусто — та же модель, что для диалога; у отдельной модели она же запасная' })),
         el('div', { class: 'field' }, el('label', { text: 'Провайдер эмбеддингов' }), embedProvider),
         el('div', { class: 'field' }, el('label', { text: 'Модель эмбеддингов' }), embedModel, el('div', { class: 'hint', text: 'Без неё память ищет по словам, а не по смыслу' })),
         el('div', { class: 'field' }, el('label', { text: 'Окно контекста, токенов' }), window),
@@ -95,6 +98,7 @@ export function gatewayForm(describe, values = {}) {
     applyDefaults();
     if (data.mode === 'direct' && data.provider) url.value = data.url || url.value;
     if (data.model) model.value = wireName(data.model);
+    strongModel.value = wireName(data.strong_model);
     if (data.budget_day !== undefined && data.budget_day !== null) budget.value = String(data.budget_day);
     const alias = (data.aliases || {}).embed;
     if (alias && alias.configured && alias.targets && alias.targets[0]) {
@@ -115,6 +119,7 @@ export function gatewayForm(describe, values = {}) {
     if (mode.value === 'direct') put('base_url', url.value.trim());
     put('key', key.value.trim());
     put('model', model.value.trim());
+    out.strong_model = strongModel.value.trim(); // всегда: пусто — вернуться за диалоговой моделью
     put('embed_provider', embedProvider.value.trim());
     put('embed_model', embedModel.value.trim());
     put('context_window', window.value.trim() ? Number(window.value) : '');
@@ -122,7 +127,7 @@ export function gatewayForm(describe, values = {}) {
     put('budget_day', budget.value.trim() ? Number(budget.value) : '');
     return out;
   };
-  return { node: form, read, spec: current, mode, provider, url, key, model, open: () => form.querySelector('details').open = true };
+  return { node: form, read, spec: current, mode, provider, url, key, model, strongModel, open: () => form.querySelector('details').open = true };
 }
 
 /** Проверка связи с значениями формы (ключ-кандидат не сохраняется): список моделей попадает в подсказки поля «Модель». */
@@ -148,6 +153,7 @@ export function checkNode(result) {
   if (!result.ok && result.error) box.appendChild(el('div', { class: 'muted', text: result.error }));
   if (result.usage) box.appendChild(el('div', { class: 'muted', text: 'модель: ' + (result.model || '') + ' · ' + (result.usage.input_tokens || 0) + '+' + (result.usage.output_tokens || 0) + ' ток. · ' + money(result.usage.cost) + ' $' }));
   if (result.text) box.appendChild(el('div', { text: 'Ответ: ' + result.text }));
+  if (result.note) box.appendChild(el('div', { class: 'muted', text: result.note }));
   return box;
 }
 
@@ -175,6 +181,7 @@ export function stateCard(describe) {
     ['провайдер', describe.provider || 'не выбран'],
     ['адрес', describe.url || '—'],
     ['модель', describe.model || 'не настроена'],
+    ['сложные задачи', describe.strong_model || 'та же модель'],
     ['ключ', describe.key_env ? (describe.key_stored ? 'сохранён (' + describe.key_env + ')' : 'не задан (' + describe.key_env + ')') : 'не нужен'],
     ['связь', (health.ok ? 'готова' : health.detail && health.status ? 'нет связи' : 'не проверена') + (health.detail ? ' · ' + health.detail : '')],
     ['LiteLLM', describe.mode === 'direct' ? 'не нужен в прямом режиме' : describe.litellm && describe.litellm.installed ? 'установлен' + (describe.litellm.autostart ? ' · автозапуск' : '') : 'не установлен — нужен для этого режима'],

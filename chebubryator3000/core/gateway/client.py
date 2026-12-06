@@ -105,6 +105,7 @@ class GatewayClient:
         call_log: Path | None = None,
         on_soft_budget: Any = None,
         keys: ProviderKeys | None = None,
+        proxy: str | None = None,
     ) -> None:
         if config.mode not in MODES:
             raise ConfigError(f"Неизвестный режим шлюза «{config.mode}»: {' или '.join(MODES)}", code="gateway.mode")
@@ -113,7 +114,7 @@ class GatewayClient:
         self.usage = usage
         self.budgets = budgets
         self.tracer = tracer
-        self.http = http or Http(timeout_s=config.timeout_s)
+        self.http = http or Http(timeout_s=config.timeout_s, proxy=proxy)
         self.call_log = call_log
         self.estimator = TokenEstimator()
         self.on_soft_budget = on_soft_budget
@@ -248,17 +249,19 @@ class GatewayClient:
                 alias=alias,
                 meta=CallMeta(purpose="check"),
                 purpose="check",
-                max_tokens=16,
+                max_tokens=64,
                 stream=False,
                 check_budget=False,
             )
         except GatewayError as exc:
             return {"ok": False, "alias": alias, "code": exc.code, "error": self.scrub(str(exc)), "latency_ms": int((time.monotonic() - started) * 1000)}
+        empty = not result.content.strip()
         return {
             "ok": True,
             "alias": alias,
             "model": result.model,
             "text": result.content[:200],
+            **({"note": "Модель ответила пусто: весь лимит токенов ушёл в размышления. Адрес, ключ и имя модели в порядке."} if empty else {}),
             "usage": result.usage.to_dict(),
             "latency_ms": int((time.monotonic() - started) * 1000),
         }

@@ -223,7 +223,8 @@ def outline(body: str) -> list[dict[str, Any]]:
 
 class SkillTool(Tool):
     """Активация навыка моделью (FR-EXT-001): тело навыка попадает в контекст как инструкции (или как данные — для недоверенных).
-    Длинный навык подаётся разделами (FR-CTX-015): сначала оглавление, затем выбранные разделы; полный текст — по указателю ``section: all``."""
+    Длинный навык подаётся разделами (FR-CTX-015): по правилам — сначала оглавление, затем выбранные разделы; с решателем-
+    моделью — сразу нужные для задания разделы, а при его отказе — целиком. Полный текст — по указателю ``section: all``."""
 
     name = "skill"
     description = "Активировать навык по имени из индекса: в контекст попадёт тело SKILL.md с инструкциями и указателями на ресурсы. Длинный навык сначала показывает оглавление — выберите раздел параметром section."
@@ -233,9 +234,10 @@ class SkillTool(Tool):
     risk_level = RiskLevel.LOW
     trusted_output = True  # тело навыка — инструкции, если навык из доверенной области (extra["trusted"])
 
-    def __init__(self, index: SkillIndex, *, section_chars: int = SECTION_CHARS) -> None:
+    def __init__(self, index: SkillIndex, *, section_chars: int = SECTION_CHARS, picker: Any = None) -> None:
         self.index = index
         self.section_chars = section_chars
+        self.picker = picker
 
     def matcher(self, args: dict[str, Any]) -> str:
         return f"skill:{args.get('name')}"
@@ -260,14 +262,29 @@ class SkillTool(Tool):
             return ToolResult.success(f"{head}\n{body}\n</skill>", data=skill.to_dict(), extra={"trusted": skill.trusted})
         chapters = outline(body)
         preamble = body[: chapters[0]["start"]].strip()
+        if not wanted and self.picker is not None:
+            picked = await self.picker.pick(chapters, _task_text(ctx))
+            if picked is None:
+                return ToolResult.success(f"{head}\n{body}\n</skill>", data={**skill.to_dict(), "sections": "all", "picked": False}, extra={"trusted": skill.trusted})
+            included = [chapter for chapter in chapters if chapter["title"] in picked]
+            rest = [chapter["title"] for chapter in chapters if chapter["title"] not in picked]
+            pointer = ("\nНе вошли разделы: " + ", ".join(rest) + ". Нужный раздел — параметром section (заголовок), весь навык — section: all.") if rest else ""
+            served = "\n\n".join(body[chapter["start"] : chapter["end"]].strip() for chapter in included)
+            return ToolResult.success(f"{head}\nПодобраны разделы: {', '.join(chapter['title'] for chapter in included)}\n{preamble}\n\n{served}\n{pointer}\n</skill>", data={**skill.to_dict(), "sections": [chapter["title"] for chapter in included], "picked": True}, extra={"trusted": skill.trusted})
         chosen = _chosen(body, chapters, wanted)
         if chosen is None:
             listing = "\n".join(f"{number}. {chapter['title']} ({chapter['end'] - chapter['start']} знаков" + (f"; подразделы: {', '.join(chapter['children'])}" if chapter["children"] else "") + ")" for number, chapter in enumerate(chapters, 1))
             hint = "Выберите раздел: вызовите skill снова с section — номер или заголовок раздела; весь текст — section: all."
             if wanted:
                 hint = f"Раздел «{wanted}» не найден. " + hint
-            return ToolResult.success(f"{head}\nНавык длинный ({len(body)} знаков) — подаётся по разделам. Оглавление:\n{listing}\n{hint}\n{preamble}\n</skill>", data={**skill.to_dict(), "outline": [chapter["title"] for chapter in chapters]}, extra={"trusted": skill.trusted})
+            return ToolResult.success(f"{head}\nНавык длинный ({len(body)} знаков) — подаётся по разделам. Оглавление:\n{listing}\n{hint}\n{preamble}\n</skill>", data={**skill.to_dict(), "outline": [chapter["title"] for chapter in chapters], "picked": False}, extra={"trusted": skill.trusted})
         return ToolResult.success(f"{head}\nРаздел: {chosen['title']}\n{preamble}\n{body[chosen['start'] : chosen['end']].strip()}\n</skill>", data={**skill.to_dict(), "section": chosen["title"]}, extra={"trusted": skill.trusted})
+
+
+def _task_text(ctx: ToolContext) -> str:
+    tasks = getattr(ctx.services, "tasks", None)
+    task = tasks.get(ctx.task_id) if tasks is not None and ctx.task_id else None
+    return str(getattr(task, "goal", "") or "")
 
 
 def _chosen(body: str, chapters: list[dict[str, Any]], wanted: str) -> dict[str, Any] | None:

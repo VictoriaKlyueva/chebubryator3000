@@ -1,0 +1,455 @@
+name: builtin-terminal
+track: terminal
+reruns: 3
+notes: "Двенадцать терминальных задач: баг в коде проекта, починка, запуск и артефакт, проверяемый кодом."
+holdout: [fix-off-by-one, rename-across-modules, csv-pipeline, md-to-html]
+cases:
+  - id: fix-off-by-one
+    prompt: "В рабочей области два файла: series.py и runner.py. Функция total(n) в series.py должна возвращать сумму всех целых чисел от 1 до n включительно, но из-за ошибки пропускает последнее слагаемое. Исправь только эту функцию, затем запусти runner.py и запиши его вывод целиком в файл output.txt — по одной строке на проверку, как печатает runner.py."
+    terminal: true
+    tags: [python, fix]
+    setup:
+      files:
+        series.py: |
+          """Сумма чисел от 1 до n."""
+
+
+          def total(n: int) -> int:
+              s = 0
+              for i in range(1, n):
+                  s += i
+              return s
+
+
+          if __name__ == "__main__":
+              print(total(10))
+        runner.py: |
+          from series import total
+
+
+          def main() -> None:
+              for n in (1, 5, 10):
+                  print(f"total({n}) = {total(n)}")
+
+
+          if __name__ == "__main__":
+              main()
+    expect:
+      files:
+        output.txt: |
+          total(1) = 1
+          total(5) = 15
+          total(10) = 55
+      python:
+        - |
+          import series
+          assert series.total(1) == 1
+          assert series.total(10) == 55
+          assert series.total(0) == 0
+    max_steps: 14
+    timeout_s: 300
+
+  - id: mutable-default
+    prompt: "В файле todo.py функция add_task добавляет задачу в список, но из-за изменяемого значения по умолчанию все вызовы без второго аргумента пользуются одним и тем же списком. Исправь функцию: значением по умолчанию сделай None; если tasks не передан, при каждом вызове создаётся новый список с одной задачей task; переданный список пополняется как раньше; функция по-прежнему возвращает список."
+    terminal: true
+    tags: [python, fix]
+    setup:
+      files:
+        todo.py: |
+          def add_task(task: str, tasks: list[str] = []) -> list[str]:
+              tasks.append(task)
+              return tasks
+        README.md: "Функция add_task в todo.py: вызов без второго аргумента должен при каждом вызове возвращать новый список с одной задачей task."
+    expect:
+      python:
+        - |
+          from todo import add_task
+          first = add_task("полить цветы")
+          second = add_task("позвонить маме")
+          assert first == ["полить цветы"], first
+          assert second == ["позвонить маме"], second
+          assert add_task("третья") == ["третья"]
+    max_steps: 14
+    timeout_s: 300
+
+  - id: stop-swallowing-errors
+    prompt: "В файле settings.py функция load читает JSON-настройки, но молча проглатывает любые ошибки и возвращает пустой словарь — опечатки в JSON остаются незамеченными. Исправь функцию: если файл не удалось прочитать или разобрать, должна вызываться ошибка ValueError с сообщением «не удалось прочитать настройки»; для существующего корректного файла поведение прежнее — возвращается разобранный словарь. Файлы good.json и bad.json не меняй."
+    terminal: true
+    tags: [python, errors]
+    setup:
+      files:
+        settings.py: |
+          import json
+
+
+          def load(path: str) -> dict:
+              try:
+                  with open(path, encoding="utf-8") as fh:
+                      return json.load(fh)
+              except Exception:
+                  pass
+              return {}
+        good.json: '{"port": 80}'
+        bad.json: '{"port": 80,}'
+    expect:
+      python:
+        - |
+          from settings import load
+          assert load("good.json") == {"port": 80}
+          for name in ("bad.json", "missing.json"):
+              try:
+                  load(name)
+              except ValueError as exc:
+                  assert "не удалось прочитать настройки" in str(exc), exc
+              else:
+                  raise AssertionError("ValueError не поднят: " + name)
+    max_steps: 14
+    timeout_s: 300
+
+  - id: average-empty
+    prompt: "В файле metrics.py функция average считает среднее арифметическое, но падает на пустом списке. Исправь её: для пустого списка возвращай 0.0, для непустого — обычное среднее арифметическое. Файл notes.md не трогай."
+    terminal: true
+    tags: [python, edge-case]
+    setup:
+      files:
+        metrics.py: |
+          def average(values: list[float]) -> float:
+              return sum(values) / len(values)
+        notes.md: "Заметка: average на пустом списке должен возвращать 0.0, а не падать с ZeroDivisionError."
+    expect:
+      python:
+        - |
+          from metrics import average
+          assert average([]) == 0.0
+          assert average([2, 4]) == 3.0
+          assert average([1.5, 2.5]) == 2.0
+    max_steps: 14
+    timeout_s: 300
+
+  - id: rename-across-modules
+    prompt: "В рабочей области три модуля: store.py, client.py и report.py. Переименуй функцию fetch_data в load_data во всех трёх файлах — определение и все места вызова; в store.py сохрани совместимость со старым именем: после определения добавь строку «fetch_data = load_data». Старые вызовы fetch_data должны по-прежнему работать и возвращать тот же список."
+    terminal: true
+    tags: [python, refactor]
+    setup:
+      files:
+        store.py: |
+          _CACHE = ["альфа", "бета"]
+
+
+          def fetch_data() -> list[str]:
+              return list(_CACHE)
+        client.py: |
+          from store import fetch_data
+
+
+          def show() -> str:
+              rows = fetch_data()
+              return ", ".join(rows)
+        report.py: |
+          from store import fetch_data
+
+
+          def total() -> int:
+              return len(fetch_data())
+    expect:
+      python:
+        - |
+          import store
+          import client
+          import report
+          assert store.load_data() == ["альфа", "бета"]
+          assert store.fetch_data() == ["альфа", "бета"]
+          assert client.show() == "альфа, бета"
+          assert report.total() == 2
+          src = open("store.py", encoding="utf-8").read()
+          assert "def load_data" in src and "fetch_data = load_data" in src
+    max_steps: 14
+    timeout_s: 300
+
+  - id: extract-tax-helper
+    prompt: "В файлах shop.py и invoice.py продублирован расчёт налога с неверной ставкой 18 процентов. Создай модуль tax.py с функцией with_tax(amount), возвращающей round(amount * 1.2, 2); в shop.py и invoice.py импортируй её и считай налог только через tax.with_tax, сохранив имена и поведение функций price_with_tax и invoice_total. Дублей формулы расчёта в shop.py и invoice.py остаться не должно."
+    terminal: true
+    tags: [python, refactor]
+    setup:
+      files:
+        shop.py: |
+          def price_with_tax(amount: float) -> float:
+              return round(amount * 1.18, 2)
+
+
+          def price_label(amount: float) -> str:
+              return f"{price_with_tax(amount)} руб."
+        invoice.py: |
+          def invoice_total(amount: float) -> float:
+              return round(amount * 1.18, 2)
+        README.md: "Налог — НДС 20 процентов. Формулу расчёта налога вынести в модуль tax.py: функция with_tax(amount) возвращает round(amount * 1.2, 2)."
+    expect:
+      python:
+        - |
+          from tax import with_tax
+          assert with_tax(100) == 120.0
+          from shop import price_with_tax
+          assert price_with_tax(100) == 120.0
+          from invoice import invoice_total
+          assert invoice_total(50) == 60.0
+          for name in ("shop.py", "invoice.py"):
+              src = open(name, encoding="utf-8").read()
+              assert "1.18" not in src, name
+              assert "tax" in src, name
+    max_steps: 14
+    timeout_s: 300
+
+  - id: cli-repeat-flag
+    prompt: "В рабочей области скрипт greet.py на argparse: он принимает обязательный --name и печатает приветствие. Добавь два флага: --times N — напечатать приветствие N раз, каждое на своей строке, по умолчанию 1; --upper — печатать каждую строку капсом. Например, «python greet.py --name Мир --times 2» печатает две строки «Привет, Мир!»."
+    terminal: true
+    tags: [python, cli]
+    setup:
+      files:
+        greet.py: |
+          import argparse
+
+
+          def main() -> None:
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--name", required=True)
+              args = parser.parse_args()
+              print(f"Привет, {args.name}!")
+
+
+          if __name__ == "__main__":
+              main()
+        README.md: "Скрипт greet.py: флаг --name обязателен. Нужны флаги --times N (повторить приветствие N раз, каждое на своей строке; по умолчанию 1) и --upper (печатать каждую строку капсом)."
+    expect:
+      python:
+        - |
+          import os
+          import subprocess
+          import sys
+          env = {**os.environ, "PYTHONUTF8": "1"}
+          first = subprocess.run([sys.executable, "greet.py", "--name", "Мир", "--times", "2"], capture_output=True, text=True, encoding="utf-8", env=env)
+          assert first.returncode == 0, first.stderr
+          assert first.stdout == "Привет, Мир!\nПривет, Мир!\n", repr(first.stdout)
+          second = subprocess.run([sys.executable, "greet.py", "--name", "мир", "--upper"], capture_output=True, text=True, encoding="utf-8", env=env)
+          assert second.returncode == 0, second.stderr
+          assert second.stdout == "ПРИВЕТ, МИР!\n", repr(second.stdout)
+    max_steps: 14
+    timeout_s: 300
+
+  - id: account-invariant
+    prompt: "В файле account.py класс Account позволяет увести баланс в минус. Исправь метод withdraw: если amount больше текущего баланса, вызывай ValueError и не меняй баланс; обычные снятия и пополнения работают как раньше. Остальные методы и файл README.md не трогай."
+    terminal: true
+    tags: [python, invariant]
+    setup:
+      files:
+        account.py: |
+          class Account:
+              def __init__(self, balance: float) -> None:
+                  self.balance = balance
+
+              def deposit(self, amount: float) -> None:
+                  self.balance += amount
+
+              def withdraw(self, amount: float) -> None:
+                  self.balance -= amount
+        README.md: "Инвариант Account: баланс не может стать отрицательным. withdraw при нехватке средств должен вызвать ValueError и не менять баланс."
+    expect:
+      python:
+        - |
+          from account import Account
+          acc = Account(100)
+          acc.deposit(50)
+          assert acc.balance == 150
+          acc.withdraw(30)
+          assert acc.balance == 120
+          try:
+              acc.withdraw(500)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("уход в минус не запрещён")
+          assert acc.balance == 120
+    max_steps: 14
+    timeout_s: 300
+
+  - id: exit-code-summary
+    prompt: "В рабочей области process.py и numbers.txt. Доработай скрипт: он построчно проверяет numbers.txt — строка, которая после удаления пробелов по краям разбирается как целое число (знак минус допустим), считается валидной, остальные — невалидными; скрипт записывает файл summary.txt в кодировке UTF-8 ровно из двух строк, «валидных: N» и «невалидных: M», и завершается с кодом 0, если невалидных нет, и с кодом 2, если есть хотя бы одна невалидная строка. Печатать на экран ничего не обязательно."
+    terminal: true
+    tags: [python, cli]
+    setup:
+      files:
+        process.py: |
+          import sys
+
+
+          def main() -> int:
+              good = 0
+              bad = 0
+              with open("numbers.txt", encoding="utf-8") as fh:
+                  for line in fh:
+                      good += 1
+              print(f"строк: {good}")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+        numbers.txt: |
+          12
+          -3
+          семь
+          48
+          x9
+          0
+    expect:
+      python:
+        - |
+          import os
+          import subprocess
+          import sys
+          env = {**os.environ, "PYTHONUTF8": "1"}
+          run = subprocess.run([sys.executable, "process.py"], capture_output=True, text=True, encoding="utf-8", env=env)
+          assert run.returncode == 2, f"код {run.returncode}: {run.stderr}"
+          assert "Traceback" not in (run.stderr or ""), run.stderr
+          lines = open("summary.txt", encoding="utf-8").read().strip().splitlines()
+          assert lines == ["валидных: 4", "невалидных: 2"], lines
+    max_steps: 14
+    timeout_s: 300
+
+  - id: write-unit-tests
+    prompt: "В рабочей области модуль stats.py с функциями mean и median и файл README.md. Напиши файл test_stats.py с тестами на unittest: не меньше пяти тестовых методов, покрывающих обе функции — среднее по нескольким числам, среднее по одному числу, медиана списка нечётной длины, медиана списка чётной длины. Все тесты должны проходить; сам stats.py менять нельзя."
+    terminal: true
+    tags: [python, unittest]
+    setup:
+      files:
+        stats.py: |
+          def mean(values: list[float]) -> float:
+              return sum(values) / len(values)
+
+
+          def median(values: list[float]) -> float:
+              ordered = sorted(values)
+              n = len(ordered)
+              if n % 2:
+                  return ordered[n // 2]
+              return (ordered[n // 2 - 1] + ordered[n // 2]) / 2
+        README.md: "Модуль stats.py: функции mean и median. Нужен файл test_stats.py с тестами unittest — не меньше пяти тестовых методов, все проходят; сам stats.py не менять."
+    expect:
+      python:
+        - |
+          import os
+          import re
+          import subprocess
+          import sys
+          env = {**os.environ, "PYTHONUTF8": "1"}
+          run = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"], capture_output=True, text=True, encoding="utf-8", env=env)
+          out = run.stdout + run.stderr
+          assert run.returncode == 0, out
+          found = re.search(r"Ran (\d+) tests?", out)
+          assert found is not None, out
+          assert int(found.group(1)) >= 5, out
+    max_steps: 14
+    timeout_s: 300
+
+  - id: csv-pipeline
+    prompt: "В рабочей области pipeline.py и два файла данных — sales_one.csv и sales_two.csv с одинаковым заголовком «город,товар,сумма». Скрипт должен собрать строки обоих файлов, посчитать сумму покупок по каждому городу и записать report/report.csv: заголовок «город,сумма», дальше по строке на город в формате «город,число», города в порядке возрастания. Сейчас скрипт читает только первый файл — исправь его и запусти, чтобы отчёт появился; файл пишется в UTF-8."
+    terminal: true
+    tags: [csv, pipeline]
+    setup:
+      files:
+        pipeline.py: |
+          import csv
+          from pathlib import Path
+
+
+          def main() -> None:
+              rows = []
+              for name in ("sales_one.csv",):
+                  with open(name, encoding="utf-8") as fh:
+                      rows.extend(csv.DictReader(fh))
+              totals: dict[str, int] = {}
+              for row in rows:
+                  city = row["город"]
+                  totals[city] = totals.get(city, 0) + int(row["сумма"])
+              out = sorted(totals.items())
+              dest = Path("report")
+              dest.mkdir(exist_ok=True)
+              with open(dest / "report.csv", "w", encoding="utf-8", newline="") as fh:
+                  writer = csv.writer(fh)
+                  writer.writerow(["город", "сумма"])
+                  for city, total in out:
+                      writer.writerow([city, total])
+
+
+          if __name__ == "__main__":
+              main()
+        sales_one.csv: |
+          город,товар,сумма
+          Москва,хлеб,1200
+          Тверь,молоко,540
+          Москва,сыр,2600
+        sales_two.csv: |
+          город,товар,сумма
+          Тверь,хлеб,300
+          Москва,молоко,880
+          Тверь,сыр,1500
+    expect:
+      python:
+        - |
+          import csv
+          import os
+          import subprocess
+          import sys
+          env = {**os.environ, "PYTHONUTF8": "1"}
+          run = subprocess.run([sys.executable, "pipeline.py"], capture_output=True, text=True, encoding="utf-8", env=env)
+          assert run.returncode == 0, run.stderr
+          with open("report/report.csv", encoding="utf-8", newline="") as fh:
+              rows = list(csv.reader(fh))
+          assert rows == [["город", "сумма"], ["Москва", "4680"], ["Тверь", "2340"]], rows
+    max_steps: 14
+    timeout_s: 300
+
+  - id: md-to-html
+    prompt: "В рабочей области mdhtml.py и input.md. Правила конвертации: строка «# Текст» превращается в <h1>Текст</h1>, строка «## Текст» — в <h2>Текст</h2>, любая другая непустая строка — в абзац <p>Текст</p>, пустые строки остаются пустыми. Текст внутри всех результатов экранируется: сначала каждый & заменяется на &amp;, затем каждый < заменяется на &lt;; знак > не экранируется. Сейчас функция escape заменяет только &, а абзацы не экранируются вовсе. Исправь mdhtml.py по правилам и сконвертируй input.md в файл output.html в кодировке UTF-8."
+    terminal: true
+    tags: [python, markdown]
+    setup:
+      files:
+        mdhtml.py: |
+          def escape(text: str) -> str:
+              return text.replace("&", "&amp;")
+
+
+          def line_to_html(line: str) -> str:
+              if line.startswith("# "):
+                  return f"<h1>{escape(line[2:])}</h1>"
+              if line.startswith("## "):
+                  return f"<h2>{escape(line[3:])}</h2>"
+              if line:
+                  return f"<p>{line}</p>"
+              return ""
+
+
+          def convert(text: str) -> str:
+              lines = [line_to_html(line) for line in text.splitlines()]
+              return "\n".join(lines)
+        input.md: |
+          # Заметки
+          Проверка 2 < 3 и 5 > 4.
+
+          ## Безопасность
+          Тег <b> и символ & экранируются.
+    expect:
+      python:
+        - |
+          import mdhtml
+          assert mdhtml.escape("a < b & c") == "a &lt; b &amp; c"
+          assert mdhtml.line_to_html("просто текст") == "<p>просто текст</p>"
+      files:
+        output.html: |
+          <h1>Заметки</h1>
+          <p>Проверка 2 &lt; 3 и 5 > 4.</p>
+
+          <h2>Безопасность</h2>
+          <p>Тег &lt;b> и символ &amp; экранируются.</p>
+    max_steps: 14
+    timeout_s: 300

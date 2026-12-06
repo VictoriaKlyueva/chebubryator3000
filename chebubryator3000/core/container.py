@@ -24,14 +24,17 @@ from chebubryator3000.core.calendar import CalendarService, calendar_tools
 from chebubryator3000.core.config import BudgetLimits, CoreConfig
 from chebubryator3000.core.conversation import ConversationService
 from chebubryator3000.core.connectors import ConnectorRegistry, NotifyConnector
+from chebubryator3000.core.connectors.channels import ChannelDelivery
 from chebubryator3000.core.context.agents import AgentsChain, load_chain
 from chebubryator3000.core.context.compaction import ContextManager
+from chebubryator3000.core.context.picker import SectionPicker
 from chebubryator3000.core.context.prompt import SystemPromptCompiler, describe_environment
 from chebubryator3000.core.context.skills import SkillIndex, SkillTool, project_skill_roots
 from chebubryator3000.core.decisions import HUMAN, DecisionLedger, DecisionRegistry
 from chebubryator3000.core.errors import Chebubryator3000Error
 from chebubryator3000.core.events import SYSTEM_ACTOR, Actor, EventBus, EventLog
 from chebubryator3000.core.evals import EvalService
+from chebubryator3000.core.learning import LearningService
 from chebubryator3000.core.explain import ExplanationService
 from chebubryator3000.core.frameworks import FrameworkRegistry
 from chebubryator3000.core.frameworks.presets import builtin_manifests
@@ -125,6 +128,7 @@ class CoreServices:
     profiles: Any = None  # профили агентов (FR-ROLE-011, FR-EXT-009)
     loop: AgentLoop | None = None
     hooks: Any = None  # хуки событий: контракт PreToolUse/Stop… и декларативные хуки фреймворков (FR-EXT-005, FR-FW-020)
+    channels: Any = None  # доставка уведомлений во внешние каналы: Telegram, e-mail, Matrix (FR-UI-009)
     mcp: Any = None  # MCP-серверы: подключение и инструменты (FR-EXT-002, FR-EXT-003)
     plugins: Any = None  # расширения: навыки, серверы, хуки, профили и фреймворки одним бандлом (FR-EXT-006)
     scheduler: Any = None  # планировщик: cron и разовые запуски задач и напоминаний (FR-TASK-008, FR-AST-002)
@@ -133,6 +137,7 @@ class CoreServices:
     conversation: Any = None  # откат и ветвление разговора без потери журнала (FR-CORE-030)
     explain: Any = None  # объяснение хода человеческим языком: /why, правила с источниками, уровень агентности (FR-UI-016)
     evals: Any = None  # оценка: наборы, прогоны, отчёты с интервалами, основание сдвига границы (ADR-0025)
+    learning: Any = None  # цикл улучшения: навыки из трасс, правки с оценкой на контрольной части (FR-MEM-011, FR-FW-023)
     readiness: Any = None  # готовность окружения: blueprint проекта, initialize, smoke-тест до работы агента (ADR-0022)
     workspace: Any = None  # рабочая область: адаптеры git/file, снимки, блокировки (ADR-0009)
     openspec: Any = None  # OpenSpec: спецификации и задачи как файлы репозитория (ADR-0024)
@@ -173,7 +178,7 @@ class CoreServices:
         events.observe(tracer.journal_marker)  # решения и гейты журнала — метками в трассе (FR-OBS-002)
         catalog = catalog or ModelCatalog.load(home.catalog_file)
         gateway_keys = ProviderKeys(home.gateway_env_file)  # ключи остаются в .env шлюза и в памяти — не в окружении процесса
-        gateway = GatewayClient(config.gateway, catalog, usage=usage, budgets=budgets, tracer=tracer, call_log=home.logs_dir / "gateway.jsonl", keys=gateway_keys)
+        gateway = GatewayClient(config.gateway, catalog, usage=usage, budgets=budgets, tracer=tracer, call_log=home.logs_dir / "gateway.jsonl", keys=gateway_keys, proxy=config.proxy)
         interactions = InteractionService(db, events, audit)
         notifications = NotificationService(db, events)
         sessions = SessionService(db, events)
@@ -227,13 +232,14 @@ class CoreServices:
         services.explain = ExplanationService(services)
         services.readiness = ReadinessService(services)
         services.evals = EvalService(services)
+        services.learning = LearningService(services)
         services.decisions.gate = services.evals.require_basis
         services.procedures = ProcedureEngine(services)
         services.openspec = OpenSpecService(db, events, workspace=services.workspace, tasks=services.tasks, notifications=services.notifications)
         register_openspec_actions(services.procedures.actions, services)
         outbox = config.outbox
         services.secrets = SecretStore(home.secrets_file, home.secrets_key_file)
-        services.connectors = ConnectorRegistry(http=Http(timeout_s=30.0), secrets=services.secrets, services=services)
+        services.connectors = ConnectorRegistry(http=Http(timeout_s=30.0, proxy=config.proxy), secrets=services.secrets, services=services)
         services.outbox = OutboxService(db, events, services.connectors, services, max_attempts=int(outbox.get("max_attempts", 5)), backoff_s=float(outbox.get("backoff_s", 2.0)), poll_s=float(outbox.get("poll_s", 5.0)))
         services.connectors.register(NotifyConnector(services.connectors.context()))  # уведомления — всегда; наружу тоже только через аутбокс
         services.connectors.load(config.connectors)
@@ -241,6 +247,8 @@ class CoreServices:
         register_outbox_actions(services.procedures.actions, services)
         services.mcp = McpService(services)
         services.hooks = HookService(services)
+        services.channels = ChannelDelivery(services)
+        services.notifications.mirror = [name for name in (config.notifications or {}).get("channels") or [] if name in ChannelDelivery.CHANNELS]
         services.plugins = PluginService(services)
         services.scheduler = SchedulerService(services)
         services.calendar = CalendarService(services)
@@ -276,7 +284,8 @@ class CoreServices:
 
     def register_core_tools(self) -> None:
         """Базовые инструменты (FR-CORE-006, FR-MEM-004); расширения (MCP, коннекторы) регистрируются отдельно."""
-        for tool in (FsRead(), FsWrite(), FsEdit(), FsPatch(), FsTree(), Glob(), Grep(), Shell(), ShellOutput(), Code(), AskUser(), Plan(), SkillTool(self.skills, section_chars=self.config.context.skill_section_chars), ToolSearchTool(self.registry), ProgressTool(), *MEMORY_TOOLS, *SCHEDULER_TOOLS, *repo_tools()):
+        context = self.config.context
+        for tool in (FsRead(), FsWrite(), FsEdit(), FsPatch(), FsTree(), Glob(), Grep(), Shell(), ShellOutput(), Code(), AskUser(), Plan(), SkillTool(self.skills, section_chars=context.skill_section_chars, picker=SectionPicker(self.gateway) if context.skill_picker == "model" else None), ToolSearchTool(self.registry), ProgressTool(), *MEMORY_TOOLS, *SCHEDULER_TOOLS, *repo_tools()):
             self.registry.register(tool)
         if self.connectors is not None:  # веб-инструменты ассистента — сеть на хосте, тем же клиентом, что у коннекторов
             self.registry.register(WebSearch(self.connectors.http, self))
@@ -560,6 +569,8 @@ class CoreServices:
             await self.outbox.flush()
         if self.hooks is not None:
             self.hooks.start()  # события журнала — декларативным хукам фреймворков
+        if self.channels is not None:
+            self.channels.start()  # уведомления — во внешние каналы владельца
         if self.scheduler is not None:
             recovered = await self.scheduler.tick()  # пропущенные за время простоя: догнать или пропустить — по заданию
             self.scheduler.start()
@@ -613,6 +624,8 @@ class CoreServices:
             await self.sandbox.shutdown()
         if self.outbox is not None:
             await self.outbox.stop()
+        if self.channels is not None:
+            await self.channels.stop()
         if self.connectors is not None:
             await self.connectors.close()
         if self.mcp is not None:

@@ -88,6 +88,7 @@ class AliasSpec:
     targets: list[str] = field(default_factory=list)  # модели или вложенные алиасы
     fallbacks: list[str] = field(default_factory=list)  # резервные алиасы при отказе (FR-LLM-003)
     dim: int | None = None  # размерность эмбеддингов
+    pinned: bool = False  # цель выбрана владельцем явно — за диалоговой моделью не следует
 
 
 _PROFILE_FIELDS = {f.name for f in dataclasses.fields(ModelProfile)} - {"name"}
@@ -148,6 +149,7 @@ class ModelCatalog:
                 targets=list(raw.get("targets") or []),
                 fallbacks=list(raw.get("fallbacks") or []),
                 dim=raw.get("dim"),
+                pinned=bool(raw.get("pinned")),
             )
         return cls(models, aliases, data.get("providers") or {})
 
@@ -156,7 +158,7 @@ class ModelCatalog:
             "providers": self.providers,
             "models": {name: p.to_dict() for name, p in sorted(self.models.items())},
             "aliases": {
-                name: {"targets": s.targets, "fallbacks": s.fallbacks, **({"dim": s.dim} if s.dim else {})}
+                name: {"targets": s.targets, "fallbacks": s.fallbacks, **({"dim": s.dim} if s.dim else {}), **({"pinned": True} if s.pinned else {})}
                 for name, s in sorted(self.aliases.items())
             },
         }

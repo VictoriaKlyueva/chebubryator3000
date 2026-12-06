@@ -67,6 +67,7 @@ class ContextConfig:
     strategy: str = "staged"  # staged (складывание → хвосты → реинжекция → суммаризация) | summarize | fold
     tail_tokens: int = 20_000
     skill_section_chars: int = 6000  # длиннее — навык подаётся разделами: оглавление, затем выбранные разделы (FR-CTX-015)
+    skill_picker: str = "rules"  # rules (оглавление, раздел выбирает диалоговая модель) | model (разделы подбирает решатель-модель; его отказ — весь навык)
     read_max_tokens: int = 25_000  # лимит чтения файла (FR-CTX-011)
     tool_output_max_chars: int = 30_000  # инлайн-лимит вывода инструмента (FR-CORE-007)
     agents_md_max_bytes: int = 32 * 1024  # на один файл
@@ -169,6 +170,8 @@ class CoreConfig:
         }
     )
     # личный ассистент (FR-AST): канал по умолчанию, провайдер веб-поиска, чтение страниц, календари — assistant.calendars
+    notifications: dict[str, Any] = field(default_factory=lambda: {"channels": []})  # внешние каналы, куда уходит каждое уведомление: telegram (FR-UI-009)
+    proxy: str | None = None  # исходящие запросы ядра: None — как у системы, "" — напрямую, иначе адрес прокси http://…
     setup_done: bool = False
 
     # --- загрузка и сохранение -------------------------------------------------------------------

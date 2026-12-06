@@ -53,6 +53,7 @@ include = ["chebubryator3000*"]
 
 [tool.setuptools.package-data]
 "chebubryator3000.core.frameworks" = ["*.json"]
+"chebubryator3000.core.evals" = ["builtin/*.yaml"]
 # Интерфейс без сборки фронтенда: статические файлы входят в пакет (NFR-014).
 "chebubryator3000.web" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/*.png", "static/*.ico", "static/views/*.js"]
 

@@ -1,27 +1,64 @@
-"""GitHub: issues, pull requests, ревью, Actions, файлы (FR-AST-005, FR-TEAM-002).
+"""GitHub: issues, pull requests, ревью, Actions, файлы, публикация ветки (FR-AST-005, FR-TEAM-002).
 
-Чтение — инструментами агента через цепочку политики; запись (issue, PR, комментарий, слияние) — только через аутбокс
-(ADR-0023). Аутентификация: токен из хранилища секретов (``GITHUB_TOKEN``), иначе переменная окружения, иначе — ``gh auth token``.
-Идемпотентность: повтор не создаёт дубль — PR ищется по ветке, issue и комментарий по невидимой метке ключа в теле.
-Входящие события (FR-AST-005): вебхук и опрос изменений репозитория — разобранное событие забирает служба триггеров.
+Чтение — инструментами агента через цепочку политики; запись (issue, PR, комментарий, слияние, публикация ветки) —
+только через аутбокс (ADR-0023). Аутентификация: токен из хранилища секретов (``GITHUB_TOKEN``), иначе переменная
+окружения, иначе — ``gh auth token``. Идемпотентность: повтор не создаёт дубль — PR ищется по ветке, issue, комментарий
+и коммит — по невидимой метке ключа в теле. Публикация ветки идёт через Git Data API из процесса ядра: песочнице не нужны
+ни сеть, ни токен. Входящие события (FR-AST-005): вебхук и опрос изменений репозитория — разобранное событие забирает
+служба триггеров.
 """
 
 from __future__ import annotations
 
 import base64
 import os
+import re
 import subprocess
+from pathlib import Path
 from typing import Any, Mapping
 
-from chebubryator3000.core.connectors.base import Connector, ConnectorAction, ConnectorReadTool, ParsedEvent, header_of, hidden_marker, marker
+from chebubryator3000.core.connectors.base import Conflict, Connector, ConnectorAction, ConnectorReadTool, ParsedEvent, Rejected, header_of, hidden_marker, marker
 from chebubryator3000.core.errors import ConnectorError
 from chebubryator3000.core.jsonutil import stable_hash
+from chebubryator3000.core.paths import secret_tier
 from chebubryator3000.core.risk import Effect
-from chebubryator3000.core.tools.base import Tool
+from chebubryator3000.core.tools.base import Tool, ToolContext, relative_to_root
 
 API_VERSION = "2022-11-28"
 FILE_LIMIT = 20_000
 BODY_LIMIT = 4_000
+PUSH_FILE_LIMIT = 1_000_000  # один текстовый файл публикации
+PUSH_TOTAL_LIMIT = 8_000_000  # вся публикация ветки; больше — git-ом на хосте
+
+
+def _branch_ok(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9._/\-]+", name)) and not name.startswith(("-", "/", ".")) and ".." not in name and "//" not in name and not name.endswith(("/", ".", ".lock"))
+
+
+def push_payload(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """Файлы публикации читаются из рабочей области в момент предложения (FR-TEAM-002): человек и журнал видят, что уйдёт.
+    Секреты, не-текст и слишком большие файлы не публикуются (I-17)."""
+    files: list[dict[str, Any]] = []
+    total = 0
+    for raw in args.get("files") or []:
+        path = ctx.resolve(str(raw))
+        relative = relative_to_root(path, ctx.root)
+        if Path(relative).is_absolute() or not path.is_file():
+            raise ConnectorError(f"Файл публикации «{raw}» не найден в рабочей области", code="connector.payload")
+        if secret_tier(path.name):
+            raise ConnectorError(f"«{relative}» похож на файл с секретом: через коннектор он не публикуется (I-17)", code="connector.payload")
+        data = path.read_bytes()
+        total += len(data)
+        if b"\x00" in data or len(data) > PUSH_FILE_LIMIT or total > PUSH_TOTAL_LIMIT:
+            raise ConnectorError(f"«{relative}» коннектор не публикует (не текст или слишком велик): закоммитьте и отправьте его git-ом", code="connector.payload")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ConnectorError(f"«{relative}» не в UTF-8: коннектор публикует только текст в UTF-8", code="connector.payload") from exc
+        files.append({"path": relative, "content": text, "executable": bool(path.stat().st_mode & 0o111)})
+    if not files:
+        raise ConnectorError("В действии github.push_branch не заданы файлы публикации (files)", code="connector.payload")
+    return {"request": args, "files": files}
 
 
 def _text(value: Any, limit: int) -> str:
@@ -136,6 +173,26 @@ class GitHubConnector(Connector):
                 "additionalProperties": False,
             },
         ),
+        "push_branch": ConnectorAction(
+            "push_branch",
+            Effect.ADDITIVE,
+            "Опубликовать файлы рабочей области веткой в репозитории проекта (уходит через аутбокс — после гейта); затем откройте pull request",
+            ("GITHUB_TOKEN",),
+            "github_push_branch",
+            {
+                "type": "object",
+                "properties": {
+                    "branch": {"type": "string", "description": "Ветка в репозитории: новая или существующая, не основная; коммит ложится поверх её головы"},
+                    "message": {"type": "string", "maxLength": 1000, "description": "Описание коммита"},
+                    "files": {"type": "array", "items": {"type": "string"}, "description": "Текстовые файлы рабочей области (относительные пути)"},
+                    "base": {"type": "string", "description": "Откуда создаётся новая ветка (по умолчанию — основная ветка репозитория)"},
+                },
+                "required": ["branch", "message", "files"],
+                "additionalProperties": False,
+            },
+            prepare=push_payload,
+            request_key="request",
+        ),
     }
 
     def __init__(self, context: Any) -> None:
@@ -145,8 +202,13 @@ class GitHubConnector(Connector):
 
     # --- аутентификация и адреса ---------------------------------------------------------------------------------
     def token(self) -> str:
+        """Токен из хранилища — всегда свежий: владелец добавляет его из интерфейса без перезапуска ядра (FR-ROLE-010).
+        Запасные источники (переменные окружения, ``gh``) читаются один раз."""
+        stored = self.context.secrets.get("GITHUB_TOKEN")
+        if stored:
+            return stored
         if self._token is None:
-            self._token = self.context.secrets.get("GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or self._gh_token() or ""
+            self._token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or self._gh_token()
         return self._token
 
     @staticmethod
@@ -255,6 +317,60 @@ class GitHubConnector(Connector):
             return {"number": number, "merged": True, "sha": (pull.get("merge_commit_sha") or "")[:12], "existed": True}
         data = await self._json("PUT", f"/repos/{repo}/pulls/{number}/merge", what="слияние pull request", json_body={"merge_method": str(payload.get("method") or "squash")}, headers={"Idempotency-Key": key})
         return {"number": number, "merged": bool(data.get("merged", True)), "sha": str(data.get("sha") or "")[:12]}
+
+    async def _ref(self, repo: str, branch: str) -> str | None:
+        """Коммит, на который указывает ветка; ``None`` — ветки нет."""
+        try:
+            data = await self._json("GET", f"/repos/{repo}/git/refs/heads/{branch}", what="ветка")
+        except Rejected as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return str((data.get("object") or {}).get("sha") or "") or None
+
+    async def _pushed(self, repo: str, branch: str, key: str) -> dict[str, Any] | None:
+        """Повтор отправки: коммит с этой меткой ключа уже в истории ветки — нового не создаём."""
+        commits = await self._json("GET", f"/repos/{repo}/commits", what="история ветки", params={"sha": branch, "per_page": 30})
+        for item in commits or []:
+            if marker(key) in str((item.get("commit") or {}).get("message") or ""):
+                return {"branch": branch, "commit": str(item.get("sha") or "")[:12], "existed": True}
+        return None
+
+    async def _push_branch(self, payload: dict[str, Any], key: str) -> dict[str, Any]:
+        """Публикация ветки через Git Data API (FR-TEAM-002): блобы → дерево поверх головы → коммит → ссылка, без force.
+        Прямая запись в основную ветку не выполняется."""
+        repo = self.repo()
+        request = payload.get("request") if isinstance(payload.get("request"), dict) else payload
+        branch = str(request.get("branch") or "").strip()
+        default = await self.default_branch(repo)
+        if not _branch_ok(branch):
+            raise ConnectorError("В действии github.push_branch имя ветки (branch) не задано или недопустимо", code="connector.payload")
+        if branch == default:
+            raise ConnectorError(f"Прямая запись в основную ветку «{default}» через коннектор не выполняется: опубликуйте ветку и откройте pull request", code="connector.payload")
+        head = await self._ref(repo, branch)
+        if head is not None and (found := await self._pushed(repo, branch, key)) is not None:
+            return found
+        parent = head if head is not None else await self._ref(repo, str(request.get("base") or "") or default)
+        if parent is None:
+            raise ConnectorError("Базовая ветка не найдена: у репозитория нет коммитов — первый коммит делает человек", code="connector.payload")
+        message = str(request.get("message") or "").strip()
+        if not message:
+            raise ConnectorError("В действии github.push_branch не задано описание коммита (message)", code="connector.payload")
+        base_tree = (await self._json("GET", f"/repos/{repo}/git/commits/{parent}", what="родительский коммит")).get("tree") or {}
+        entries = []
+        for item in payload.get("files") or []:
+            blob = await self._json("POST", f"/repos/{repo}/git/blobs", what="файл публикации", json_body={"content": item["content"], "encoding": "utf-8"})
+            entries.append({"path": item["path"], "mode": "100755" if item.get("executable") else "100644", "type": "blob", "sha": blob.get("sha")})
+        tree = (await self._json("POST", f"/repos/{repo}/git/trees", what="дерево публикации", json_body={"base_tree": base_tree.get("sha"), "tree": entries})).get("sha")
+        commit = await self._json("POST", f"/repos/{repo}/git/commits", what="коммит публикации", json_body={"message": _with_marker(message, key), "tree": tree, "parents": [parent]})
+        try:
+            if head is None:
+                await self._json("POST", f"/repos/{repo}/git/refs", what="ветка публикации", json_body={"ref": f"refs/heads/{branch}", "sha": commit.get("sha")})
+            else:
+                await self._json("PATCH", f"/repos/{repo}/git/refs/heads/{branch}", what="ветка публикации", json_body={"sha": commit.get("sha"), "force": False})
+        except Rejected as exc:
+            raise Conflict(f"Ветка «{branch}» ушла вперёд, пока шла публикация: {exc}") from exc
+        return {"branch": branch, "commit": str(commit.get("sha") or "")[:12], "parent": parent[:12], "files": len(entries), "created": head is None, "url": f"https://github.com/{repo}/tree/{branch}", "existed": False}
 
     # --- чтение (инструменты агента) -------------------------------------------------------------------------------
     def tools(self) -> list[Tool]:

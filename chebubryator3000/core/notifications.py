@@ -1,7 +1,7 @@
 """Асинхронные уведомления без активной сессии (FR-UI-006): напоминания, завершение задачи, запрос на ревью.
 
-Уведомление хранится в ядре и публикуется в ленту всех интерфейсов (веб, CLI, позже Telegram); для напоминаний
-есть подтверждение получения (FR-AST-002).
+Уведомление хранится в ядре и публикуется в ленту всех интерфейсов (веб, CLI); внешние каналы — Telegram, e-mail, Matrix —
+получают его службой ``ChannelDelivery`` (FR-UI-009). Для напоминаний есть подтверждение получения (FR-AST-002).
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ class NotificationService:
     def __init__(self, db: Database, events: EventLog | None = None) -> None:
         self.db = db
         self.events = events
+        self.mirror: list[str] = []  # внешние каналы, куда уходит каждое уведомление (notifications.channels; FR-UI-009)
 
     def notify(
         self,
@@ -64,18 +65,19 @@ class NotificationService:
         deliver_to: list[str] | None = None,
     ) -> Notification:
         """Создать уведомление и опубликовать его в ленту (доставка при закрытом CLI)."""
+        targets = list(dict.fromkeys([*(deliver_to or []), *self.mirror]))
         nid = new_id("notification")
         ts = now()
         self.db.execute(
             "INSERT INTO notifications (id, kind, text, session_id, task_id, data, delivered_to, ack, created_at) VALUES (?,?,?,?,?,?,?,'{}',?)",
-            (nid, kind, text, session_id, task_id, json.dumps(data or {}, ensure_ascii=False), json.dumps(deliver_to or [], ensure_ascii=False), ts),
+            (nid, kind, text, session_id, task_id, json.dumps(data or {}, ensure_ascii=False), json.dumps(targets, ensure_ascii=False), ts),
         )
         if self.events is not None:
             self.events.append(
                 "notification",
                 session_id or "",
                 Actor("system", "system", "chebubryator3000"),
-                {"kind": kind, "notification_id": nid, "text": text, "task_id": task_id, "data": data or {}, "deliver_to": deliver_to or []},
+                {"kind": kind, "notification_id": nid, "text": text, "task_id": task_id, "data": data or {}, "deliver_to": targets},
                 task_id=task_id,
             )
         return self.get(nid) or Notification(nid, kind, text)

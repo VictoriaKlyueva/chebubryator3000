@@ -62,6 +62,34 @@ def _provider_entry(current: Any, spec: Provider, address: str) -> dict[str, Any
     return entry
 
 
+def _extra_alias(current: Any, models: dict[str, Any], spec: Provider, target: str, chosen: str | None) -> dict[str, Any]:
+    """Алиас «сложных задач» (``strong``, ``reasoner``): следует за диалоговой моделью, пока ему не выбрали отдельную.
+
+    ``chosen`` — явный выбор формы: имя модели выбранного провайдера или ключ каталога (``<провайдер>/<модель>``);
+    пустая строка возвращает алиас за диалоговой моделью, ``None`` — выбора не было. Отдельной моделью алиас считает
+    только цель с отметкой ``pinned`` — её ставит форма; любая другая следует за диалоговой, чтобы смена провайдера не
+    оставляла алиас на прежнем. У отдельной модели резерв — диалоговая (FR-LLM-003).
+    """
+    current = current if isinstance(current, dict) else {}
+    targets = list(current.get("targets") or [])
+    alive = bool(targets) and all(name in models for name in targets)
+    if chosen is None and alive and current.get("pinned"):
+        extra, pinned = targets[0], bool(current.get("pinned"))
+    else:
+        pinned = bool(chosen)
+        extra = target if not chosen else chosen if chosen in models else catalog_key(spec.id, chosen)
+        if chosen and extra not in models and extra != target:
+            models[extra] = {"provider": spec.id, "context_window": spec.context_window, "max_output": DEFAULT_MAX_OUTPUT}
+    entry = {key: value for key, value in current.items() if key not in ("targets", "fallbacks", "pinned")}
+    entry["targets"] = [extra]
+    if extra != target:
+        fallbacks = list(current.get("fallbacks") or [])
+        entry["fallbacks"] = fallbacks if "standard" in fallbacks else ["standard", *fallbacks]
+    if pinned:
+        entry["pinned"] = True
+    return entry
+
+
 def catalog_for(
     provider: str,
     model: str,
@@ -72,11 +100,13 @@ def catalog_for(
     max_output: int = 0,
     embed_provider: str = "",
     embed_model: str = "",
+    strong_model: str | None = None,
 ) -> dict[str, Any]:
     """Каталог по выбору владельца: модель провайдера под алиасами диалога; прежние записи сохраняются.
 
     ``embed_provider``/``embed_model`` задают модель эмбеддингов (у того же или другого провайдера) — алиас ``embed``;
-    без них прежняя настройка эмбеддингов не трогается.
+    без них прежняя настройка эмбеддингов не трогается. ``strong_model`` — отдельная модель для алиасов ``strong`` и
+    ``reasoner``.
     """
     spec = provider_of(provider)
     target = catalog_key(provider, model or spec.default_model)
@@ -98,10 +128,7 @@ def catalog_for(
     for alias in CHAT_ALIASES:
         aliases[alias] = {"targets": [target]}
     for alias in EXTRA_ALIASES:
-        current = aliases.get(alias)
-        targets = current.get("targets") if isinstance(current, dict) else None
-        if not targets or not any(name in models for name in targets):
-            aliases[alias] = {"targets": [target]}
+        aliases[alias] = _extra_alias(aliases.get(alias), models, spec, target, strong_model)
     if embed_model:
         espec = provider_of(embed_provider or provider)
         etarget = catalog_key(espec.id, embed_model)
@@ -135,6 +162,7 @@ def apply_settings(
     key: str = "",
     embed_provider: str = "",
     embed_model: str = "",
+    strong_model: str | None = None,
     context_window: int = 0,
     max_output: int = 0,
     budget_day: str = "",
@@ -162,7 +190,7 @@ def apply_settings(
             raise ConfigError(f"«{spec.title}» — локальный сервер, ключ не нужен", code="gateway.provider")
         set_env_value(home.gateway_env_file, spec.key_env, key.strip())
         key_stored = True
-    data = catalog_for(provider, model, keep=read_catalog(home), base_url=address, context_window=context_window, max_output=max_output, embed_provider=embed_provider, embed_model=embed_model)
+    data = catalog_for(provider, model, keep=read_catalog(home), base_url=address, context_window=context_window, max_output=max_output, embed_provider=embed_provider, embed_model=embed_model, strong_model=strong_model)
     catalog = write_catalog(home, data)
     gateway = config.gateway
     if mode == "direct":
@@ -185,11 +213,13 @@ def apply_settings(
     if mode == "litellm":
         write_gateway_config(home, catalog, port=gateway_port(gateway.url))
     target = catalog_key(spec.id, model or spec.default_model)
+    strong = next((name for name in catalog.targets("strong") if name != target), "")
     return {
         "mode": gateway.mode,
         "provider": spec.id,
         "url": gateway.url,
         "model": target,
+        "strong_model": strong,
         "key_env": spec.key_env,
         "key_stored": key_stored,
         "litellm_required": mode == "litellm",

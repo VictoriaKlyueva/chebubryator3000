@@ -17,7 +17,7 @@ from typing import Any
 
 from chebubryator3000.core.errors import Chebubryator3000Error, HumanOnly, NotFound
 from chebubryator3000.core.events import Actor, EventLog
-from chebubryator3000.core.frameworks.manifest import Bundle, ManifestError, Violation, content_hash, load_bundle, render, resolve_parameters, trust_summary
+from chebubryator3000.core.frameworks.manifest import Bundle, ManifestError, Violation, content_hash, load_bundle, render, resolve_parameters, schema_outline, trust_summary
 from chebubryator3000.core.frameworks.presets import builtin_manifests
 from chebubryator3000.core.frameworks.validate import validate
 from chebubryator3000.core.identity import Role
@@ -45,6 +45,8 @@ PENDING_STATUSES: tuple[str, ...] = (SAVED, VALIDATED)
 
 SYSTEM_ACTOR = Actor("system", "pr_system", "chebubryator3000")
 FRAMEWORK_SOURCE = "framework:{}@{}"
+SYNTHESIS_REPAIRS = 2  # сколько раз черновик с нарушениями возвращается модели на исправление
+SYNTHESIS_FEEDBACK = 40  # сколько нарушений модель получает за один раз
 _APPEND_LISTS: tuple[str, ...] = ("rules", "hooks")
 _NAMED_SECTIONS: tuple[str, ...] = ("parameters", "schemas", "roles", "task_kinds", "validators", "deciders", "procedures")
 
@@ -130,9 +132,10 @@ class Installation:
     params: dict[str, Any]
     installed_by: str
     installed_at: float
+    trial: bool = False  # пробная установка проверенного черновика на сессию оценки (FR-FW-023)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"installation_id": self.id, "framework_id": self.framework_id, "version": self.version, "scope": self.scope, "scope_ref": self.scope_ref, "priority": self.priority, "enabled": self.enabled, "params": dict(self.params), "installed_by": self.installed_by, "installed_at": self.installed_at}
+        return {"installation_id": self.id, "framework_id": self.framework_id, "version": self.version, "scope": self.scope, "scope_ref": self.scope_ref, "priority": self.priority, "enabled": self.enabled, "params": dict(self.params), "installed_by": self.installed_by, "installed_at": self.installed_at, **({"trial": True} if self.trial else {})}
 
 
 @dataclass(slots=True)
@@ -179,6 +182,8 @@ class FrameworkRegistry:
         self.roles: Any = None  # RoleService: роли фреймворка попадают в хранилище ролей области установки
         self.agent_principal: Any = None  # callable → Principal: субъект ядра, которому достаются роли агентов
         self._warned: set[str] = set()
+        self._trials: set[str] = set()  # пробные установки живут только в памяти процесса — до конца попытки оценки
+        self.db.execute("DELETE FROM installations WHERE trial = 1")
 
     # --- журнал --------------------------------------------------------------------------------------------------
     def _journal(self, kind: str, framework_id: str, actor: Actor, **extra: Any) -> None:
@@ -430,6 +435,29 @@ class FrameworkRegistry:
         self._load_roles(framework_id, manifest, scope, scope_ref)
         return self.installation(installation_id)  # type: ignore[arg-type]
 
+    def install_trial(self, framework_id: str, *, version: str, scope_ref: str, by: Actor) -> str:
+        """Пробная установка проверенного черновика на одну сессию — для оценки предложения (FR-FW-023): без доверия и
+        без активации, только на время попытки; действует в сессии оценки и исчезает вместе с ней."""
+        framework = self.require(framework_id)
+        row = self.db.one("SELECT status FROM framework_versions WHERE framework_id = ? AND version = ?", (framework_id, version))
+        if framework.status == ARCHIVED or row is None:
+            raise NotFound(f"У фреймворка {framework_id} нет версии {version}", code="framework.version-not-found")
+        if row["status"] == SAVED:
+            raise ManifestError(f"Версия {version} фреймворка {framework_id} не прошла проверку", [Violation("/", "черновик", "schema")])
+        installation_id = new_id("installation")
+        self.db.execute("INSERT INTO installations (id, framework_id, version, scope, scope_ref, priority, enabled, params, installed_by, installed_at, trial) VALUES (?,?,?,?,?,0,1,'',?,?,1)", (installation_id, framework_id, version, SESSION, scope_ref, by.id, now()))
+        self._trials.add(installation_id)
+        self._journal("trial-installed", framework_id, SYSTEM_ACTOR, installation_id=installation_id, scope_ref=scope_ref, version=version)
+        return installation_id
+
+    def remove_trials(self, scope_ref: str) -> None:
+        """Снять пробные установки сессии оценки. Установки — не журнал: строка просто удаляется."""
+        for installation in self.installations(scope=SESSION, scope_ref=scope_ref):
+            if installation.trial:
+                self.db.execute("DELETE FROM installations WHERE id = ?", (installation.id,))
+                self._trials.discard(installation.id)
+                self._journal("trial-removed", installation.framework_id, SYSTEM_ACTOR, installation_id=installation.id, scope_ref=scope_ref)
+
     def uninstall(self, installation_id: str, *, by: Actor) -> None:
         self._require_human(by, "Снимать установку фреймворка")
         if self.db.one("SELECT 1 FROM installations WHERE id = ?", (installation_id,)) is None:
@@ -507,7 +535,7 @@ class FrameworkRegistry:
         rows = self.installations(framework_id=None)
         active = {framework.id for framework in self.list(status=ACTIVE) if framework.trust == TRUSTED}
         scopes = self._session_scope(session_id)
-        matching = [item for item in rows if item.enabled and item.framework_id in active and (item.scope == SYSTEM or (item.scope == PROJECT and item.scope_ref == (project_id or "")) or (item.scope == SESSION and item.scope_ref in scopes))]
+        matching = [item for item in rows if item.enabled and (item.trial or item.framework_id in active) and (item.scope == SYSTEM or (item.scope == PROJECT and item.scope_ref == (project_id or "")) or (item.scope == SESSION and item.scope_ref in scopes))]
         return _dedupe(matching)
 
     def _session_scope(self, session_id: str) -> set[str]:
@@ -524,6 +552,9 @@ class FrameworkRegistry:
 
     def _effective(self, installation: Installation, version: str) -> EffectiveFramework:
         manifest = render(self.manifest(installation.framework_id, version), installation.params)
+        if installation.trial:
+            # Пробу оценивают только инструкции и навыки: права, потолки, хуки, инструменты и роли остаются за человеком
+            manifest = {**manifest, "rules": [rule for rule in manifest.get("rules") or [] if rule.get("kind") == "instruction"], "hooks": [], "control": {}, "roles": {}, "task_kinds": {}, "procedures": {}, "resources": {"skills": (manifest.get("resources") or {}).get("skills") or []}}
         return EffectiveFramework(installation, version, manifest, self.version_path(installation.framework_id, version))
 
     def refresh(self, session_id: str, *, project_id: str | None = None) -> list[EffectiveFramework]:
@@ -554,8 +585,9 @@ class FrameworkRegistry:
         return "\n\n".join(blocks), "; ".join(sources)
 
     def skill_roots(self, session_id: str, *, project_id: str | None = None) -> list[tuple[str, Path, bool]]:
-        """Навыки бандлов действующих фреймворков — доверенные: владелец подтвердил фреймворк при активации."""
-        return [(f"framework:{item.manifest.get('id')}", directory, True) for item in self.effective(session_id, project_id=project_id) if (directory := item.skills_dir()) is not None]
+        """Навыки бандлов действующих фреймворков — доверенные: владелец подтвердил фреймворк при активации; навык
+        пробной установки — данные, а не инструкции: человек его ещё не подтверждал."""
+        return [(f"framework:{item.manifest.get('id')}", directory, not item.installation.trial) for item in self.effective(session_id, project_id=project_id) if (directory := item.skills_dir()) is not None]
 
     def tools_for(self, session_id: str, *, project_id: str | None = None) -> tuple[list[str] | None, list[str]]:
         """Подмножество инструментов: пересечение разрешённых списков и объединение запретов."""
@@ -695,35 +727,55 @@ class FrameworkRegistry:
     # --- синтезатор ---------------------------------------------------------------------------------------------
     async def synthesize(self, description: str, *, gateway: Any, by: Actor = SYSTEM_ACTOR) -> tuple[Framework | None, list[Violation]]:
         """Черновик манифеста по описанию процесса (FR-FW-008). Результат — всегда черновик: обязательны валидация
-        и одобрение владельцем перед активацией."""
+        и одобрение владельцем перед активацией.
+
+        Модель получает полную схему манифеста и готовый образец; черновик с нарушениями возвращается ей на исправление —
+        до ``SYNTHESIS_REPAIRS`` раз. Последние нарушения уходят владельцу: черновик с ними не регистрируется.
+        """
         from chebubryator3000.core.gateway.types import CallMeta, Purpose
+        from chebubryator3000.core.procedures.actions import KNOWN_ACTIONS
         from chebubryator3000.core.tools.base import UNTRUSTED_CLOSE, UNTRUSTED_NOTE, UNTRUSTED_OPEN
 
+        def compact(value: Any) -> str:
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
         system = (
-            "Ты проектируешь манифест фреймворка агентского харнесса «chebubryator3000» (YAML/JSON) по описанию процесса владельца.\n"
-            "Структура манифеста: id (строчные латиница и дефисы), name, version (semver), description, allowed_scopes [system|project|session];\n"
-            "agency {default_level: L0–L5, decomposition}; control {level: C0–C3, permissions, budgets, stop_rules};\n"
-            "roles {имя: {principal: human|agent, may, profile, separation_from}}; task_kinds {вид: {title, procedure, agency, control, assign}};\n"
-            "validators {имя: {type: command|lint|file_exists|schema|regex|checklist, …}}; deciders {имя: {backend: model, alias, output_schema, thresholds}};\n"
-            "procedures {имя: {inputs, nodes {id: {kind: step|gate|decision|fanout|join|hitl, …}}, edges [{from, to, when}]}};\n"
-            "rules [{kind: instruction|permission|gate|limit|decision, …}]. Шаги: executor code (run|action), model (prompt, output_schema), agent (prompt, role), human (prompt).\n"
-            "Правила: гейт обязателен в конце каждой процедуры; при уровне не выше L3 шагов «агент» быть не должно; все ссылки должны существовать.\n"
+            "Ты проектируешь манифест фреймворка агентского харнесса «chebubryator3000» по описанию процесса владельца.\n\n"
+            "Схема манифеста (JSON Schema без описаний). Поля, которых нет в схеме, запрещены; обязательные перечислены в required;\n"
+            "значения — только из enum.\n<schema>\n" + compact(schema_outline()) + "\n</schema>\n"
+            "Образец манифеста, построенного по этой схеме:\n<example>\n" + json.dumps(builtin_manifests()["strict-gitflow"], ensure_ascii=False) + "\n</example>\n"
+            "Как заполнять:\n"
+            "- id — строчные латиница, цифры и дефисы; version — semver; name и тексты — по-русски.\n"
+            "- procedures: {имя: {start, inputs, nodes {идентификатор: узел}, edges [{from, to, when}]}}. Узел step — executor code (run или action),\n"
+            "  model (prompt и output_schema), agent (prompt, role, max_steps) или human (prompt); gate — validator или run, retry_to, retry;\n"
+            "  decision — decider и band_to; hitl — request (approval, review, question, checklist) и role; fanout — over, as, procedure; join.\n"
+            "- validators и deciders объявляются отдельно и используются по имени. Решатель: {backend: model, output_schema, thresholds: {pass: выражение}}.\n"
+            "- Правила — только полями своего вида: instruction — text; permission — effect, tools, match; gate — at, require;\n"
+            "  limit — лимиты из control.budgets; decision — point, decider.\n"
+            "- action у шага кода — только известное действие: " + ", ".join(sorted(KNOWN_ACTIONS)) + ".\n"
+            "- У каждого выхода процедуры — гейт, кроме уровня контроля C0. При агентности не выше L3 шагов «агент» быть не должно.\n"
+            "  Все ссылки на роли, процедуры, валидаторы, решатели и схемы должны существовать.\n"
+            "- ${имя} — параметр установки; каждый такой параметр описан в parameters.\n\n"
             "Ответь объектом JSON {\"manifest\": {...}} — только манифест, без пояснений."
         )
-        messages = [
+        messages: list[dict[str, str]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": UNTRUSTED_OPEN.format(source="description") + description + UNTRUSTED_CLOSE + "\n" + UNTRUSTED_NOTE},
         ]
         schema = {"type": "object", "properties": {"manifest": {"type": "object"}}, "required": ["manifest"], "additionalProperties": False}
-        try:
-            obj, _usages = await gateway.chat_json(messages, schema, alias="strong", meta=CallMeta(role="synthesizer", purpose=Purpose.GENERATION), purpose=Purpose.GENERATION, max_retries=1, temperature=0.2)
-        except Exception as exc:  # noqa: BLE001 - синтезатор не обязателен к успеху
-            return None, [Violation("/", f"модель не предложила манифест: {exc}", "synthesis")]
-        manifest = dict((obj or {}).get("manifest") or {})
-        violations = validate(manifest)
-        if violations:
-            return None, violations
-        return self.register(manifest, by=by), []
+        violations: list[Violation] = []
+        for attempt in range(1 + SYNTHESIS_REPAIRS):
+            try:
+                obj, _usages = await gateway.chat_json(messages, schema, alias="strong", meta=CallMeta(role="synthesizer", purpose=Purpose.GENERATION), purpose=Purpose.GENERATION, max_retries=1, temperature=0.2)
+            except Exception as exc:  # noqa: BLE001 - синтезатор не обязателен к успеху
+                return None, violations or [Violation("/", f"модель не предложила манифест: {exc}", "synthesis")]
+            manifest = dict((obj or {}).get("manifest") or {})
+            violations = validate(manifest)
+            if not violations:
+                return self.register(manifest, by=by), []
+            if attempt < SYNTHESIS_REPAIRS:
+                messages = [*messages, {"role": "assistant", "content": json.dumps({"manifest": manifest}, ensure_ascii=False)}, {"role": "user", "content": "Манифест не прошёл проверку. Устрани перечисленные нарушения и верни манифест целиком:\n- " + "\n- ".join(str(item) for item in violations[:SYNTHESIS_FEEDBACK])}]
+        return None, violations
 
 
 def _applies(rule: dict[str, Any], task_kind: str | None) -> bool:
@@ -788,6 +840,7 @@ def _installation(row: Any) -> Installation:
         params=json.loads(row["params"] or "{}"),
         installed_by=row["installed_by"] or "",
         installed_at=row["installed_at"],
+        trial=bool(row["trial"]) if "trial" in row.keys() else False,
     )
 
 

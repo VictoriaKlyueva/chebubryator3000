@@ -80,6 +80,7 @@ DOMAINS: dict[str, str] = {
     "schedule": "Планировщик",
     "calendar": "Календари",
     "trigger": "Входящие события",
+    "channels": "Каналы уведомлений",
     "memory": "Память",
     "skill": "Навыки",
     "mcp": "MCP-серверы",
@@ -92,6 +93,7 @@ DOMAINS: dict[str, str] = {
     "procedure": "Процедуры",
     "openspec": "OpenSpec",
     "eval": "Оценка качества",
+    "learning": "Цикл улучшения",
     "blueprint": "Готовность окружения",
     "sandbox": "Песочница",
     "workspace": "Рабочая область",
@@ -100,9 +102,9 @@ DOMAINS: dict[str, str] = {
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Ядро и модель", ("gateway", "core", "desktop", "doctor", "automaton", "config", "budget")),
     ("Безопасность", ("rule", "decision", "secret", "identity")),
-    ("Ассистент", ("schedule", "calendar", "trigger", "memory", "outbox", "connector")),
+    ("Ассистент", ("schedule", "calendar", "trigger", "channels", "memory", "outbox", "connector")),
     ("Расширения", ("framework", "profile", "skill", "mcp", "plugin", "hook")),
-    ("Разработка", ("procedure", "openspec", "eval", "blueprint", "sandbox", "workspace", "log")),
+    ("Разработка", ("procedure", "openspec", "eval", "learning", "blueprint", "sandbox", "workspace", "log")),
 )
 
 MANIFEST: dict[str, dict[str, Op]] = {
@@ -110,9 +112,15 @@ MANIFEST: dict[str, dict[str, Op]] = {
         "describe": Op("Состояние шлюза и настройки"),
         "check": Op("Проверить адрес и ключ", (a("url", "Адрес API", hint="Пусто — сохранённый адрес"), a("key", "Ключ (кандидат)", "secret", hint="Проверить ключ до сохранения"), a("key_env", "Имя записи ключа", hint="Например OPENROUTER_API_KEY"))),
         "test": Op("Тестовый вызов модели", (a("alias", "Алиас", "select", default="standard", options=ALIAS_OPTIONS),)),
-        "apply": Op("Применить настройки шлюза", (a("mode", "Режим", "select", default="direct", options=(("direct", "Напрямую к провайдеру"), ("litellm", "Через LiteLLM Proxy"))), a("provider", "Провайдер", "select", options=PROVIDER_OPTIONS), a("model", "Модель", hint="Имя модели у провайдера; пусто — модель по умолчанию"), a("base_url", "Адрес API", hint="Пусто — стандартный адрес провайдера; для своего — https://…/v1"), a("key", "Ключ провайдера", "secret", hint="Уйдёт только в ~/.chebubryator3000/gateway/.env; пусто — оставить сохранённый"), a("embed_provider", "Провайдер эмбеддингов", hint="Необязательно"), a("embed_model", "Модель эмбеддингов", hint="Необязательно: без неё память ищет по словам"), a("context_window", "Окно контекста", "int", hint="Пусто — как у провайдера"), a("max_output", "Лимит вывода", "int", hint="Пусто — 8192"), a("budget_day", "Дневной бюджет, $", "float", hint="0 — без лимита")), danger=True, confirm="Записать настройки? Новый адрес и модель возьмёт только перезапущенное ядро.", restart=True),
+        "apply": Op("Применить настройки шлюза", (a("mode", "Режим", "select", default="direct", options=(("direct", "Напрямую к провайдеру"), ("litellm", "Через LiteLLM Proxy"))), a("provider", "Провайдер", "select", options=PROVIDER_OPTIONS), a("model", "Модель", hint="Имя модели у провайдера; пусто — модель по умолчанию"), a("strong_model", "Модель сложных задач", hint="Необязательно: алиасы strong и reasoner — синтез фреймворков и рассуждения; пусто — не менять"), a("base_url", "Адрес API", hint="Пусто — стандартный адрес провайдера; для своего — https://…/v1"), a("key", "Ключ провайдера", "secret", hint="Уйдёт только в ~/.chebubryator3000/gateway/.env; пусто — оставить сохранённый"), a("embed_provider", "Провайдер эмбеддингов", hint="Необязательно"), a("embed_model", "Модель эмбеддингов", hint="Необязательно: без неё память ищет по словам"), a("context_window", "Окно контекста", "int", hint="Пусто — как у провайдера"), a("max_output", "Лимит вывода", "int", hint="Пусто — 8192"), a("budget_day", "Дневной бюджет, $", "float", hint="0 — без лимита")), danger=True, confirm="Записать настройки? Новый адрес и модель возьмёт только перезапущенное ядро.", restart=True),
         "set_key": Op("Записать ключ", (a("name", "Имя записи", required=True, hint="Например OPENROUTER_API_KEY"), a("value", "Ключ", "secret", required=True)), danger=True, confirm="Записать ключ в .env шлюза?"),
         "remove_key": Op("Удалить ключ", (a("name", "Имя записи", required=True),), danger=True, confirm="Удалить ключ? Если ядро работает с этим ключом, модель перестанет отвечать."),
+    },
+    "channels": {
+        "list": Op("Состояние канала Telegram"),
+        "chats": Op("Чаты, откуда боту уже писали"),
+        "set": Op("Задать получателя и включить канал", (a("chat_id", "Chat ID получателя", required=True, hint="Возьмите из «Чаты, откуда боту уже писали»; для канала — @имя_канала"), a("mirror", "Посылать туда каждое уведомление", "bool", default=True, hint="Ключ бота TELEGRAM_BOT_TOKEN запишите заранее в «Секреты коннекторов»"))),
+        "test": Op("Отправить проверочное сообщение"),
     },
     "core": {
         "describe": Op("Сведения о ядре"),
@@ -183,11 +191,21 @@ MANIFEST: dict[str, dict[str, Op]] = {
         "poll": Op("Опросить источник", (a("source", "Источник", required=True),)),
     },
     "eval": {
-        "run": Op("Прогнать набор сценариев", (a("dataset", "Набор (YAML)", "path", required=True), a("reruns", "Повторов", "int"), a("variants", "Варианты (JSON)", "json")), view="report"),
+        "run": Op("Прогнать набор сценариев", (a("dataset", "Набор", required=True, hint="builtin:assistant — встроенный (перечень — в «Встроенные наборы») или путь к YAML"), a("reruns", "Повторов", "int"), a("variants", "Варианты (JSON)", "json"), a("only", "Только эти задачи", "json", hint="Список идентификаторов; пусто — весь набор")), view="report"),
+        "builtin": Op("Встроенные наборы сценариев"),
         "list": Op("Отчёты", (LIMIT,)),
         "show": Op("Отчёт", (a("report_id", "Идентификатор отчёта", required=True),), view="report"),
         "compare": Op("Сравнить два отчёта", (a("first", "Первый", required=True), a("second", "Второй", required=True)), view="report"),
         "from_traces": Op("Черновик набора из журналов задач", (a("task_ids", "Идентификаторы задач (JSON-список)", "json", required=True), a("name", "Имя набора", default="from-traces"))),
+    },
+    "learning": {
+        "distill": Op("Извлечь процедуру из журналов задач в навык", (a("task_ids", "Идентификаторы задач (JSON-список)", "json", required=True),)),
+        "propose": Op("Предложить правку по нерешённым задачам оценки", (a("report_id", "Отчёт оценки", required=True), a("dataset", "Набор", hint="Нужен, если отчёт не по встроенному набору: путь к YAML или builtin:имя"), a("base", "Фреймворк для правки", hint="Пусто — отдельный фреймворк; иначе новая версия указанного"))),
+        "list": Op("Предложения", (LIMIT,)),
+        "show": Op("Предложение с текстом навыка и отчётом", (a("proposal_id", "Идентификатор предложения", required=True),)),
+        "evaluate": Op("Оценить предложение на контрольной части", (a("proposal_id", "Идентификатор предложения", required=True), a("dataset", "Набор", hint="Пусто — набор предложения или builtin:assistant"), a("reruns", "Повторов", "int", default=3)), danger=True, confirm="Прогнать оценку? Это вызовы модели: база и кандидат с пробной установкой предложения.", view="report"),
+        "apply": Op("Применить прошедшее оценку предложение", (a("proposal_id", "Идентификатор предложения", required=True), a("scope", "Куда поставить", "select", options=(("", "Только активировать — поставить потом"), ("system", "Система"), ("project", "Проект"), ("session", "Сессия"))), a("scope_ref", "Проект или сессия")), danger=True, confirm="Активировать фреймворк предложения? Только после пройденной оценки.", restart=False),
+        "reject": Op("Отклонить предложение", (a("proposal_id", "Идентификатор предложения", required=True),)),
     },
     "blueprint": {
         "show": Op("Blueprint проекта", (ROOT,)),

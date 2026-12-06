@@ -1,4 +1,4 @@
-"""Песочница: fail-closed, профили изоляции, гигиена окружения, таймауты, фоновые команды, журнал, хост-брокер (FR-SBX)."""
+"""Песочница: fail-closed, профили изоляции, гигиена окружения, таймауты, фоновые и интерактивные команды, журнал, хост-брокер (FR-SBX, FR-CORE-027)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from chebubryator3000.core.config import SandboxConfig
 from chebubryator3000.core.errors import SandboxUnavailable
 from chebubryator3000.core.events import Actor, EventBus, EventLog
 from chebubryator3000.core.sandbox import LocalRuntime, SandboxService
-from chebubryator3000.core.sandbox.service import PROBING
+from chebubryator3000.core.sandbox.service import PROBING, _host_cwd, _since
 from chebubryator3000.core.sandbox.runtimes import (
     AUDIT_ARCH_X86_64,
     AUDIT_ARCH_X8632,
@@ -147,6 +147,82 @@ async def test_background_job_output_and_cancel(isolated_home, workdir):
     assert service.cancel_run("run_sandbox") == 1
     gone = await service.output_tool(hanging.data["job_id"], mk_ctx(workdir))
     assert gone.data["status"] == "finished" and gone.data["exit_code"] == -1
+
+
+async def read_until(service: SandboxService, job_id: str, ctx: ToolContext, cursor: int, needle: str) -> tuple[str, int]:
+    """Читать вывод частями, пока не встретится ``needle``; вернуть прочитанное и курсор."""
+    text, deadline = "", time.monotonic() + 10
+    while time.monotonic() < deadline:
+        part = await service.output_tool(job_id, ctx, wait_s=0.2, cursor=cursor)
+        text += part.stdout
+        cursor = part.data["cursor"]
+        if needle in text:
+            return text, cursor
+    raise AssertionError(f"«{needle}» не появилось в выводе; прочитано: {text!r}")
+
+
+@needs_bash
+@async_test
+async def test_interactive_session_takes_input_and_reads_output_in_parts(isolated_home, workdir):
+    """Интерактивная команда (FR-CORE-027): запускается с открытым вводом, строки дозаписываются и попадают в журнал
+    исполнения, вывод читается частями — от курсора прошлого чтения, без повторов; eof завершает программу. Ввод в чужую
+    сессию, в закончившуюся и в обычную фоновую команду отклоняется."""
+    service, _ = build(isolated_home)
+    ctx = mk_ctx(workdir)
+    program = 'read name; echo "privet $name"; read second; echo "second=$second"'
+    started = await service.run_tool(service.request(program, profile="bash", tty=True), ctx)
+    job_id = started.data["job_id"]
+    assert started.ok and started.data["tty"] is LocalRuntime().terminal() and "интерактивная сессия запущена" in started.output.lower()
+    first = await service.output_tool(job_id, ctx)
+    assert first.data["status"] == "running"
+    assert (await service.input_tool(job_id, "мир\n", ctx)).data == {"job_id": job_id, "sent": 4, "eof": False}
+    text, cursor = await read_until(service, job_id, ctx, first.data["cursor"], "privet мир")
+    assert text.count("privet мир") == 1
+    assert (await service.input_tool(job_id, "", ctx, eof=True)).data["eof"] is True
+    final = await service.output_tool(job_id, ctx, wait_s=10, cursor=cursor)
+    assert final.data["status"] == "finished" and final.data["exit_code"] == 0 and "second=" in final.stdout and "privet" not in final.stdout
+    assert (await service.input_tool(job_id, "ещё раз\n", ctx)).error["code"] == "tool.finished-job"
+    fed = [row for row in service.history(run_id="run_sandbox") if row["sandbox"].get("input_for")]
+    assert [row["command"] for row in fed] == ["мир\n", "<eof>"] and fed[0]["profile"] == "bash" and fed[0]["exit_code"] is None
+    foreign = await service.run_tool(service.request("sleep 20", profile="bash", tty=True), ctx)
+    stranger = await service.input_tool(foreign.data["job_id"], "x\n", mk_ctx(workdir, session_id="ses_other"))
+    assert stranger.error["code"] == "tool.foreign-job"
+    plain = (await service.run_tool(service.request("sleep 20", profile="bash", background=True), ctx)).data["job_id"]
+    assert (await service.input_tool(plain, "x\n", ctx)).error["code"] == "tool.not-interactive"
+    assert (await service.input_tool("job_missing", "x\n", ctx)).error["code"] == "tool.unknown-job"
+    assert service.cancel_run("run_sandbox") == 2
+    await service.shutdown()
+
+
+def test_output_is_read_in_whole_characters_from_the_cursor(tmp_path: Path):
+    """Чтение частями не рвёт символ: недописанный на конце байт ждёт следующего чтения, окно в конце вывода начинается
+    с целого символа (FR-CORE-027)."""
+    log = tmp_path / "job.log"
+    log.write_bytes("привет".encode("utf-8") + b"\xd0")
+    assert _since(log, 0, 100) == ("привет", 12) and _since(log, 12, 100) == ("", 12)
+    log.write_bytes("привет мир".encode("utf-8"))
+    assert _since(log, 12, 100) == (" мир", 19) and _since(log, 0, 5) == ("ир", 19) and _since(log, 0, 100) == ("привет мир", 19)
+    assert _since(tmp_path / "no.log", 0, 100) == ("", 0)
+
+
+def test_interactive_sessions_get_a_terminal_where_the_runtime_has_one(tmp_path: Path):
+    """Терминал для интерактивной сессии (FR-CORE-027): контейнер — ``-it``, bubblewrap и WSL — ``script`` внутри той же
+    изоляции; локальный рантайм Windows терминала не даёт — ввод идёт каналом."""
+    workspace = tmp_path.resolve()
+    spec = ExecSpec("python3 -i", "bash", workspace, None, "workspace-write", "none", {}, 2.0, "2g", 256, "n", None, {}, True)
+    container, _, _ = ContainerRuntime("docker", "img").build(spec)
+    assert "-it" in container and container[-3:] == ["bash", "-c", wrap_command("python3 -i", "bash", marker=False)] and ContainerRuntime("docker", "img").terminal()
+    quoted = shlex.join(["bash", "-c", wrap_command("python3 -i", "bash", marker=False)])  # интерактивной сессии строка каталога не нужна
+    bwrap = BubblewrapRuntime()
+    argv, _, _ = bwrap.build(spec)
+    assert argv[-4:] == ["script", "-qefc", quoted, "/dev/null"] and "--unshare-all" in argv and bwrap.terminal()
+    bwrap.release()
+    wsl, _, _ = WslRuntime(distro="Ubuntu").build(spec)
+    parts = shlex.split(wsl[9].split(" && ", 1)[1])
+    assert parts[-4:] == ["script", "-qefc", quoted, "/dev/null"] and "--seccomp" in parts and WslRuntime().terminal()
+    local = LocalRuntime()
+    launched, _, _ = local.build(spec)
+    assert ("script" in launched) == local.terminal() and local.terminal() == (not local.windows and shutil.which("script") is not None)
 
 
 @needs_bash
@@ -300,15 +376,19 @@ def test_bubblewrap_runtime_builds_readonly_root_with_a_seccomp_filter(tmp_path:
 
 
 def test_wsl_runtime_opens_the_seccomp_filter_inside_the_distro(tmp_path: Path):
-    """Windows без Docker: ``wsl.exe`` → оболочка дистрибутива открывает файл фильтра дескриптором 9 и запускает ``bwrap``
-    с теми же аргументами, что и на Linux (FR-SBX-010)."""
+    """Windows без Docker: ``wsl.exe --exec`` → оболочка дистрибутива открывает файл фильтра дескриптором 9 и запускает
+    ``bwrap`` с теми же аргументами, что и на Linux (FR-SBX-010). ``--exec`` обязателен: без него ``wsl.exe`` отдаёт
+    команду оболочке дистрибутива, и та раскрывает ``$?`` и ``$HOME`` в тексте команды до песочницы — упавшая команда
+    получает код выхода 0, а переменные агента — значения окружения хозяина (NFR-005)."""
     runtime = WslRuntime(distro="Ubuntu-22.04")
     assert runtime.to_wsl(Path("C:/Users/x/proj")) == "/mnt/c/Users/x/proj"
+    assert runtime.to_host("/mnt/c/Users/x/proj/sub") == "C:/Users/x/proj/sub" and runtime.to_host("/home/u") == "/home/u"  # каталог после команды — в путь хоста
+    assert _host_cwd(Path("C:/Users/x/proj"), "/mnt/c/Users/x/proj/sub", runtime) == Path("C:/Users/x/proj/sub") and _host_cwd(Path("C:/Users/x/proj"), "/mnt/c/Users/x/other", runtime) is None
     workspace = (tmp_path / "proj").resolve()
     workspace.mkdir()
     spec = ExecSpec("ls", "bash", workspace, None, "workspace-write", "none", {}, 2.0, "2g", 256, "n", "run_1")
     argv, cwd, env = runtime.build(spec)
-    assert argv[:9] == ["wsl.exe", "-d", "Ubuntu-22.04", "--", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c"] and cwd is None and env == {} and runtime.fds() == ()
+    assert argv[:9] == ["wsl.exe", "-d", "Ubuntu-22.04", "--exec", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c"] and cwd is None and env == {} and runtime.fds() == ()
     opening, command = argv[9].split(" && ", 1)
     opened = shlex.split(opening)
     assert opened[:2] == ["exec", "9<"] and opened[2].endswith(".bpf") and opened[2].startswith((runtime.mount_root + "/") if os.name == "nt" else "/")  # файл фильтра — на диске Windows, виден из дистрибутива

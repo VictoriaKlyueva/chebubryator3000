@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
+import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -213,18 +215,23 @@ class EvalService:
         return report
 
     # --- прогон ------------------------------------------------------------------------------------------------------------
-    async def run(self, dataset: Dataset, variants: Sequence[Variant | dict[str, Any]] | None = None, *, reruns: int | None = None, by: Actor | None = None, on_progress: Progress | None = None) -> EvalReport:
+    async def run(self, dataset: Dataset, variants: Sequence[Variant | dict[str, Any]] | None = None, *, reruns: int | None = None, by: Actor | None = None, on_progress: Progress | None = None, only: Sequence[str] | None = None) -> EvalReport:
         """Прогнать набор: каждая задача — каждой конфигурации — ``reruns`` раз, в свежем окружении. Задачи-черновики
-        (из трасс, с незаполненными ожиданиями) пропускаются. Отчёт сохраняется в журнал eval."""
+        (из трасс, с незаполненными ожиданиями) пропускаются; ``only`` ограничивает прогон частью задач — например,
+        контрольной. Отчёт сохраняется в журнал eval."""
         chosen = [item if isinstance(item, Variant) else Variant.from_dict(item) for item in (variants or [Variant("default")])]
         if len({variant.name for variant in chosen}) != len(chosen):
             raise EvalError("Имена конфигураций eval повторяются", code="eval.variant")
         repeats = int(reruns or dataset.reruns or DEFAULT_RERUNS)
         if repeats < MIN_RERUNS:
             log.warning("Реранов меньше трёх: интервалы будут широкими", reruns=repeats)
-        cases = [case for case in dataset.cases if not case.draft]
+        cases = [case for case in dataset.cases if not case.draft and (not only or case.id in only)]
+        missing = sorted(set(only or ()) - {case.id for case in cases})
+        if missing:
+            raise EvalError(f"В наборе «{dataset.name}» нет таких задач: {', '.join(missing)}", code="eval.dataset.cases")
         if not cases:
             raise EvalError(f"В наборе «{dataset.name}» нет проверенных задач: черновики из трасс сначала заполняет человек", code="eval.draft")
+        notes = [f"задач в прогоне: {len(cases)} из {len([case for case in dataset.cases if not case.draft])}" if len(cases) != len(dataset.cases) else "", f"пропущено черновиков: {len(dataset.cases) - len([case for case in dataset.cases if not case.draft])}" if any(case.draft for case in dataset.cases) else ""]
         actor = by or self.core.identity.owner().actor()
         if actor.kind not in ("human", "system", "scheduler"):
             raise EvalError("Eval запускает человек", code="policy.human-only")
@@ -255,7 +262,7 @@ class EvalService:
                 pass
         summary = {variant.name: summarize(cases, results[variant.name], repeats) for variant in chosen}
         comparison = compare_attempts(cases, chosen[0].name, results[chosen[0].name], chosen[1].name, results[chosen[1].name]) if len(chosen) > 1 and not exhausted else None
-        report = EvalReport(report_id, dataset.name, dataset.content_hash, now(), repeats, chosen, results, summary, comparison, self._fingerprint(dataset, chosen, repeats), exhausted=exhausted, notes=f"пропущено черновиков: {len(dataset.cases) - len(cases)}" if len(cases) != len(dataset.cases) else "")
+        report = EvalReport(report_id, dataset.name, dataset.content_hash, now(), repeats, chosen, results, summary, comparison, self._fingerprint(dataset, chosen, repeats), exhausted=exhausted, notes="; ".join(note for note in notes if note))
         self.save(report)
         self.core.events.append("eval", "", actor, {"kind": "run", "report": report.id, "dataset": dataset.name, "reruns": repeats, "variants": [variant.name for variant in chosen], "cost": round(spent, 6), "exhausted": exhausted})
         self.core.audit.record("eval.run", actor=actor, object=report.id, detail={"dataset": dataset.name, "reruns": repeats})
@@ -279,7 +286,10 @@ class EvalService:
                 checks.append(CheckResult("setup", False, error))
             else:
                 for spec in variant.frameworks:
-                    self.core.frameworks.install(str(spec["id"]), scope="session", scope_ref=session.id, params=spec.get("params"), by=actor)
+                    if spec.get("trial"):
+                        self.core.frameworks.install_trial(str(spec["id"]), version=str(spec.get("version") or ""), scope_ref=session.id, by=actor)
+                    else:
+                        self.core.frameworks.install(str(spec["id"]), scope="session", scope_ref=session.id, params=spec.get("params"), by=actor)
                 request = RunRequest(session_id=session.id, text=case.prompt, actor=actor, interface="eval", workspace_root=workspace, alias=variant.model or None, profile_name=variant.profile or None, max_steps=case.max_steps, meta={"eval": report_id, "case": case.id, "variant": variant.name})
                 result = await asyncio.wait_for(self.core.loop.run(request), timeout=case.timeout_s)
                 usage, answer, run_id = result.usage, result.text, result.run.id
@@ -297,6 +307,7 @@ class EvalService:
             error = f"{type(exc).__name__}: {exc}"
             checks.append(CheckResult("run", False, error))
         finally:
+            self.core.frameworks.remove_trials(session.id)
             self.core.sessions.close(session.id)
         tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
         return Attempt(not error and bool(checks) and all(check.ok for check in checks), checks, tokens, float(usage.get("cost") or 0.0), time.monotonic() - started, status, answer[:ANSWER_LIMIT], session.id, run_id, error)
@@ -312,7 +323,7 @@ class EvalService:
                 return f"окружение не собралось: «{command}» → код {code}: {tail}"
         return ""
 
-    async def _checks(self, case: Case, workspace: Path, answer: str, status: str) -> list[CheckResult]:
+    async def _checks(self, case: Case, workspace: Path, answer: str = "", status: str = "") -> list[CheckResult]:
         expect = case.expect
         checks: list[CheckResult] = []
         lowered = answer.lower()
@@ -341,6 +352,9 @@ class EvalService:
         for command in expect.get("shell") or []:
             code, tail = await _shell(str(command), workspace)
             checks.append(CheckResult(f"shell:{command}", code == 0, "" if code == 0 else f"код {code}: {tail}"))
+        for code_text in expect.get("python") or []:
+            code, tail = await _python(str(code_text), workspace)
+            checks.append(CheckResult(f"python:{str(code_text)[:60]}", code == 0, "" if code == 0 else f"код {code}: {tail}"))
         if expect.get("status"):
             checks.append(CheckResult("status", status == str(expect["status"]), f"статус задачи — {status}"))
         if not checks:
@@ -426,6 +440,21 @@ async def _shell(command: str, workspace: Path) -> tuple[int, str]:
     набора, а не действия агента, поэтому идут вне песочницы."""
     try:
         process = await asyncio.create_subprocess_shell(command, cwd=str(workspace), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            raw, _ = await asyncio.wait_for(process.communicate(), timeout=COMMAND_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.communicate()
+            return 124, f"дольше {COMMAND_TIMEOUT_S:.0f} с"
+    except OSError as exc:
+        return 127, str(exc)
+    return int(process.returncode or 0), raw.decode("utf-8", errors="replace").strip()[-300:]
+
+
+async def _python(code: str, workspace: Path) -> tuple[int, str]:
+    """Код проверки — интерпретатором харнесса в рабочей области попытки: тот же Python в любой операционной системе."""
+    try:
+        process = await asyncio.create_subprocess_exec(sys.executable, "-c", code, cwd=str(workspace), env=dict(os.environ, PYTHONUTF8="1"), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         try:
             raw, _ = await asyncio.wait_for(process.communicate(), timeout=COMMAND_TIMEOUT_S)
         except asyncio.TimeoutError:

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ MANIFEST_SUFFIX = ".framework.yaml"
 LEVELS: tuple[str, ...] = ("L0", "L1", "L2", "L3", "L4", "L5")
 CONTROL_LEVELS: tuple[str, ...] = ("C0", "C1", "C2", "C3")
 FREE_PROCEDURE = "free"
+SCHEMA_PROSE: frozenset[str] = frozenset({"description", "title", "$comment", "examples", "default", "$schema", "$id"})
 
 _PARAMETER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -61,6 +63,20 @@ class ManifestError(Chebubryator3000Error):
 
 def load_schema() -> dict[str, Any]:
     return json.loads(SCHEMA_FILE.read_text("utf-8"))
+
+
+@functools.cache
+def schema_outline() -> dict[str, Any]:
+    """Схема манифеста без описаний, примеров и умолчаний — в таком виде её получает модель-синтезатор (FR-FW-008)."""
+    return _outline(load_schema())
+
+
+def _outline(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {key: _outline(value) for key, value in node.items() if key not in SCHEMA_PROSE}
+    if isinstance(node, list):
+        return [_outline(item) for item in node]
+    return node
 
 
 def parse_manifest(text: str) -> dict[str, Any]:
@@ -318,6 +334,7 @@ __all__ = [
     "references",
     "render",
     "resolve_parameters",
+    "schema_outline",
     "trust_summary",
     "validate_schema",
 ]

@@ -12,7 +12,7 @@ const EFFECTS = [['deny', 'запрещено'], ['ask', 'спрашивать']
 const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
 const MCP_PRESETS = [
   ['', 'свой сервер', null],
-  ['github', 'GitHub — удалённый MCP-сервер', { name: 'github', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' } }, 'Ключ GitHub (тонкий или классический токен) запишите заранее в «Секреты коннекторов» под именем GITHUB_TOKEN.'],
+  ['github', 'GitHub — удалённый MCP-сервер', { name: 'github', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' } }, 'Ключ GitHub (тонкий или классический токен) запишите заранее в «Секреты коннекторов» под именем GITHUB_TOKEN. Если сервер отвечает 403 «access denied» ещё до проверки ключа, он закрыт для вашей сети или региона — пользуйтесь инструментами коннектора GitHub (github_*).'],
   ['atlassian', 'Atlassian — Jira и Confluence', { name: 'atlassian', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth' }, 'Вход через браузер учётной записью Atlassian: после добавления нажмите «Войти» и подтвердите доступ на странице Atlassian.'],
 ];
 let ctx = null;

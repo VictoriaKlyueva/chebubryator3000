@@ -163,7 +163,7 @@ async def test_an_alias_without_a_model_says_so_instead_of_calling_anyone(isolat
     from chebubryator3000.core.gateway.keys import ProviderKeys
 
     write(isolated_home.gateway_env_file, f"CUSTOM_API_KEY={SECOND}\n")
-    catalog = ModelCatalog.from_dict(catalog_for("custom", "m", keep=catalog_for("openai", "big"), base_url="https://relay.example.ru/v1/"))
+    catalog = ModelCatalog.from_dict(catalog_for("custom", "m", keep=catalog_for("openai", "big"), base_url="https://relay.example.ru/v1/", strong_model="openai/big"))
     client = GatewayClient(GatewayConfig(mode="direct", provider="openai"), catalog, keys=ProviderKeys(isolated_home.gateway_env_file))
     try:
         assert client.route("standard") == ("https://relay.example.ru", "m", "CUSTOM_API_KEY") and client.wire_model("fast") == "m"  # свой адрес — без /v1, его клиент дописывает сам
@@ -174,9 +174,64 @@ async def test_an_alias_without_a_model_says_so_instead_of_calling_anyone(isolat
         assert unconfigured.value.code == "gateway.model-unconfigured"
         with pytest.raises(ConfigError) as mode:
             GatewayClient(GatewayConfig(mode="proxy"), catalog)
-        assert mode.value.code == "gateway.mode"
+            assert mode.value.code == "gateway.mode"
     finally:
         await client.close()
+
+
+def test_changing_the_provider_moves_the_aliases_that_merely_followed_and_keeps_a_chosen_model():
+    """Смена провайдера в настройках уводит за диалоговой моделью и алиасы сложных задач, пока владелец не выбрал им
+    отдельную модель: иначе синтез фреймворков ходил бы к прежнему провайдеру. Отдельная модель хранится с отметкой и
+    резервом, переживает смену диалоговой и возвращается за ней по явному пустому выбору (FR-UI-020, FR-LLM-003)."""
+    from chebubryator3000.core.gateway import ModelCatalog
+
+    first = catalog_for("openrouter", "deepseek-flash")
+    assert all(first["aliases"][alias] == {"targets": ["openrouter/deepseek-flash"]} for alias in ("standard", "fast", "strong", "reasoner"))
+    second = catalog_for("custom", "m", keep=first, base_url="https://relay.example.ru/v1")
+    assert all(second["aliases"][alias] == {"targets": ["custom/m"]} for alias in ("standard", "fast", "strong", "reasoner")) and "openrouter/deepseek-flash" in second["models"]  # прежняя модель осталась в каталоге
+    third = catalog_for("custom", "m", keep=second, strong_model="big")
+    chosen = {"targets": ["custom/big"], "fallbacks": ["standard"], "pinned": True}
+    assert third["aliases"]["strong"] == chosen and third["aliases"]["reasoner"] == chosen and third["models"]["custom/big"]["provider"] == "custom"
+    saved = ModelCatalog.from_dict(third)
+    assert saved.aliases["strong"].pinned and saved.fallbacks("strong") == ["standard"] and saved.to_dict()["aliases"]["strong"] == chosen  # отметка переживает запись и чтение каталога
+    fourth = catalog_for("custom", "m2", keep=saved.to_dict())
+    assert fourth["aliases"]["strong"]["targets"] == ["custom/big"] and fourth["aliases"]["standard"]["targets"] == ["custom/m2"]  # явный выбор не трогаем
+    fifth = catalog_for("custom", "m3", keep=fourth, strong_model="")
+    assert fifth["aliases"]["strong"] == {"targets": ["custom/m3"]} and fifth["aliases"]["reasoner"] == {"targets": ["custom/m3"]}
+    orphan = catalog_for("custom", "m3", keep={**fourth, "models": {"custom/m3": {}}}, base_url="https://relay.example.ru/v1")
+    assert orphan["aliases"]["strong"] == {"targets": ["custom/m3"]}  # цель исчезла из каталога — алиас следует за диалоговой
+    hand = {**second, "aliases": {**second["aliases"], "strong": {"targets": ["custom/other"]}}, "models": {**second["models"], "custom/other": {"provider": "custom"}}}
+    assert catalog_for("custom", "m2", keep=hand)["aliases"]["strong"] == {"targets": ["custom/m2"]}  # цель без отметки — не выбор владельца: алиас следует за диалоговой
+
+
+@async_test
+async def test_the_owner_chooses_a_separate_model_for_hard_tasks_from_the_interface(isolated_home):
+    """В форме настроек есть поле «Модель сложных задач»: пустое значение возвращает алиасы за диалоговой моделью, а
+    пустое поле в консоли операций выбор не трогает; состояние шлюза показывает отдельную модель (FR-UI-018, FR-UI-020)."""
+    from chebubryator3000.core.gateway import ModelCatalog
+
+    config = CoreConfig.from_dict({}, home=isolated_home)
+    apply_settings(isolated_home, config, provider="custom", model="m", base_url="https://relay.example.ru/v1")
+    core = CoreServices.create(CoreConfig.load(isolated_home), runtime=LocalRuntime())
+    try:
+        api = CoreApi(core)
+        chosen = await api.admin("gateway", "apply", {"provider": "custom", "model": "m", "base_url": "https://relay.example.ru/v1", "strong_model": "big"})
+        assert chosen["strong_model"] == "custom/big" and (await api.admin("gateway", "describe"))["strong_model"] == ""  # работающее ядро ждёт перезапуска
+        assert await api.admin("gateway", "apply", {"provider": "custom", "model": "m", "base_url": "https://relay.example.ru/v1"}) and ModelCatalog.load(isolated_home.catalog_file).aliases["strong"].targets == ["custom/big"]  # без поля — как в консоли: выбор сохранён
+        back = await api.admin("gateway", "apply", {"provider": "custom", "model": "m", "base_url": "https://relay.example.ru/v1", "strong_model": ""})
+        assert back["strong_model"] == "" and ModelCatalog.load(isolated_home.catalog_file).aliases["strong"].targets == ["custom/m"]
+    finally:
+        await core.close()
+    apply_settings(isolated_home, CoreConfig.load(isolated_home), provider="custom", model="m", base_url="https://relay.example.ru/v1", strong_model="big")
+    core = CoreServices.create(CoreConfig.load(isolated_home), runtime=LocalRuntime())  # перезапущенное ядро видит выбор
+    try:
+        assert (await CoreApi(core).admin("gateway", "describe"))["strong_model"] == "custom/big"
+    finally:
+        await core.close()
+    from chebubryator3000.core.admin_manifest import manifest
+
+    form = next(operation for group in manifest() for domain in group["domains"] if domain["id"] == "gateway" for operation in domain["operations"] if operation["name"] == "apply")
+    assert [arg["name"] for arg in form["args"]][:4] == ["mode", "provider", "model", "strong_model"]
 
 
 # --- проверка связи, тестовый вызов, ключи и применение настроек (FR-LLM-015, FR-UI-019, FR-UI-020) ----------------------
@@ -205,10 +260,13 @@ async def test_connection_check_and_test_call_explain_a_failure_without_leaking_
             assert failed["latency_ms"] >= 0
             provider.enqueue(gw.text("готово"))
             passed = await api.admin("gateway", "test", {"alias": "standard"})
-            assert passed["ok"] and passed["text"] == "готово" and passed["model"] and passed["usage"]["input_tokens"] > 0 and passed["latency_ms"] >= 0 and provider.requests[-1]["max_tokens"] == 16
+            assert passed["ok"] and passed["text"] == "готово" and passed["model"] and passed["usage"]["input_tokens"] > 0 and passed["latency_ms"] >= 0 and provider.requests[-1]["max_tokens"] == 64 and "note" not in passed
+            provider.enqueue(gw.text(""))
+            silent = await api.admin("gateway", "test")
+            assert silent["ok"] and silent["text"] == "" and "пусто" in silent["note"]  # ответ пуст — это не ошибка связи, и об этом сказано
 
             described = await api.admin("gateway", "describe")
-            assert described["mode"] == "direct" and described["provider"] == "openai" and described["model"] == "openai/big" and described["key_stored"] and described["key_names"] == ["OPENAI_API_KEY"]
+            assert described["mode"] == "direct" and described["provider"] == "openai" and described["model"] == "openai/big" and described["strong_model"] == "" and described["key_stored"] and described["key_names"] == ["OPENAI_API_KEY"]
             assert described["setup_done"] and described["aliases"]["standard"] == {"targets": ["openai/big"], "configured": True} and [row["id"] for row in described["providers"]] == list(PROVIDERS)
             assert all(row["key_stored"] == (row["key_env"] == "OPENAI_API_KEY") for row in described["providers"]) and KEY not in json.dumps(described, ensure_ascii=False)
             assert (await api.admin("gateway", "set_key", {"name": "OPENAI_API_KEY", "value": SECOND})) == {"name": "OPENAI_API_KEY", "stored": True} and core.gateway.api_key("OPENAI_API_KEY") == SECOND  # действует сразу, без перезапуска

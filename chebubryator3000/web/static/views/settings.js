@@ -1,9 +1,10 @@
-// Настройки (FR-UI-019, FR-UI-020, FR-UI-023, FR-UI-024, FR-LLM-015): модель и шлюз, ядро (перезапуск и остановка кнопкой), окно приложения и ярлык, диагностика.
-import { admin, confirmDialog, el, get, guard, head, kv, opButton, register, renderResult, section, table, tabs, toast } from '../lib.js';
+// Настройки (FR-UI-009, FR-UI-019, FR-UI-020, FR-UI-023, FR-UI-024, FR-LLM-015): модель и шлюз, ядро (перезапуск и остановка
+// кнопкой), уведомления в Telegram, окно приложения и ярлык, диагностика.
+import { admin, buildForm, confirmDialog, el, get, guard, head, kv, op, opButton, register, renderResult, section, table, tabs, toast } from '../lib.js';
 import { applyAndRestart, checkGateway, checkNode, gatewayForm, stateCard } from './gateway_form.js';
 
-const PARTS = [['model', 'модель и шлюз'], ['core', 'ядро'], ['app', 'приложение'], ['diag', 'диагностика']];
-const SHOW = { model, core, app, diag };
+const PARTS = [['model', 'модель и шлюз'], ['core', 'ядро'], ['channels', 'уведомления'], ['app', 'приложение'], ['diag', 'диагностика']];
+const SHOW = { model, core, channels: notify, app, diag };
 let ctx = null;
 
 register({ id: 'settings', title: 'Настройки', order: 100, group: 'Настройка', render });
@@ -102,9 +103,44 @@ async function core(box) {
       const lines = await guard(() => admin('core', 'daemon_log', { lines: 60 }));
       log.replaceChildren(el('pre', { class: 'json', text: (lines || []).join('\n') || '(пусто)' }));
     }, text: 'показать последние строки' })), log),
-    section('Что ещё здесь настраивается', el('div', { class: 'row' }, el('a', { href: '#/rules', text: 'права, точки решений, конфигурация, бюджеты' }), el('span', { class: 'muted', text: '·' }), el('a', { href: '#/console', text: 'консоль всех операций' }))),
+    section('Что ещё здесь настраивается', el('div', { class: 'row' }, el('a', { href: '#/rules', text: 'права, точки решений, конфигурация, бюджеты' }), el('span', { class: 'muted', text: '·' }), el('a', { href: '#/settings?tab=channels', text: 'уведомления в Telegram' }), el('span', { class: 'muted', text: '·' }), el('a', { href: '#/console', text: 'консоль всех операций' }))),
   );
   if (info.gateway_note) box.prepend(section('Шлюз', el('div', { text: info.gateway_note })));
+}
+
+// --- уведомления ---------------------------------------------------------------------------------------------------------
+async function notify(box) {
+  const channel = (await admin('channels', 'list')).channel;
+  const result = el('div', {});
+  const found = el('div', {});
+  const busy = async (button, work) => {
+    button.disabled = true;
+    try { await work(); } catch (err) { result.replaceChildren(el('div', { class: 'result bad', text: err.message || String(err) })); } finally { button.disabled = false; }
+  };
+  const form = buildForm(op('channels', 'set').args, { chat_id: channel.chat_id || '', mirror: channel.mirror });
+  const save = el('button', { class: 'btn primary', onclick: () => busy(save, async () => {
+    const { values, errors } = form.read();
+    if (errors.length) throw new Error(errors.join('; '));
+    const saved = await admin('channels', 'set', values);
+    toast(saved.ready ? 'Канал Telegram включён' : 'Сохранено, но канал не готов: ' + saved.missing, saved.ready ? 'ok' : 'warn');
+    await notify(box);
+  }), text: 'Сохранить' });
+  const find = el('button', { class: 'btn', onclick: () => busy(find, async () => {
+    const list = (await admin('channels', 'chats')).chats || [];
+    found.replaceChildren(el('p', { class: 'muted', text: list.length ? 'Боту писали отсюда — выберите, кому отвечать:' : 'Боту ещё никто не писал: отправьте ему любое сообщение из своего Telegram и нажмите ещё раз.' }),
+      el('div', { class: 'row' }, ...list.map((item) => el('button', { class: 'btn', onclick: () => { form.node.querySelector('[data-arg="chat_id"]').value = item.chat_id; }, text: [item.title, item.username ? '@' + item.username : '', item.type].filter(Boolean).join(' · ') + ' · ' + item.chat_id }))));
+  }), text: 'Найти получателя' });
+  const test = el('button', { class: 'btn', onclick: () => busy(test, async () => {
+    const check = await admin('channels', 'test');
+    result.replaceChildren(el('div', { class: 'result ' + (check.sent ? 'ok' : 'bad'), text: check.sent ? 'Отправлено — проверьте Telegram' : 'Не отправлено: ' + (check.error || check.status) }));
+  }), text: 'Отправить проверочное' });
+  box.replaceChildren(
+    section('Telegram', kv([['состояние', channel.ready ? 'настроен' : 'не настроен — ' + channel.missing], ['получатель', channel.chat_id || '—'], ['ключ бота', channel.token_set ? 'записан' : 'не записан'], ['каждое уведомление ядра', channel.mirror ? 'уходит в канал' : 'остаётся в ленте интерфейса']]),
+      el('p', { class: 'muted', text: 'Бот не может начать разговор сам: сначала отправьте ему любое сообщение из своего Telegram. Ключ бота хранится в хранилище секретов и на страницу не попадает.' }),
+      el('div', { class: 'row' }, opButton('secret', 'set', channel.token_set ? 'Заменить ключ бота' : 'Записать ключ бота', { name: 'TELEGRAM_BOT_TOKEN' }, () => notify(box)))),
+    section('Получатель', form.node, el('div', { class: 'row' }, save, find), found),
+    section('Проверка', el('div', { class: 'row' }, test, el('span', { class: 'muted', text: 'одно сообщение тем же путём, что и уведомления' })), result),
+  );
 }
 
 // --- приложение ----------------------------------------------------------------------------------------------------------

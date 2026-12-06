@@ -117,6 +117,62 @@ async def test_long_skill_is_served_in_sections(isolated_home):
     assert unknown.ok and "Раздел «9» не найден" in unknown.output and "section: all" in unknown.output
 
 
+class Picker:
+    def __init__(self, answer) -> None:
+        self.answer, self.tasks = answer, []
+
+    async def pick(self, chapters, task, meta=None):
+        self.tasks.append(task)
+        return self.answer
+
+
+@async_test
+async def test_solver_model_picks_the_sections_of_a_long_skill_or_the_whole_skill_is_served(isolated_home):
+    """С решателем-моделью длинный навык подаётся только нужными для задания разделами, остальное — по указателю; отказ
+    решателя — навык целиком, явный раздел всё равно выбирает диалоговая модель (FR-CTX-015)."""
+    body = "Вступление: общий принцип.\n\n" + "".join(f"## Раздел {number}\n\n{'Текст раздела. ' * 400}\n" for number in range(1, 4)) + "## Проверка\n\n### Детали\n\nСверьте результат.\n"
+    write(isolated_home.root / "skills" / "long" / "SKILL.md", f"---\nname: long\ndescription: Длинный навык\n---\n{body}")
+    index = SkillIndex()
+    index.discover([("owner", isolated_home.root / "skills", True)])
+    services = type("Core", (), {"tasks": {"tsk_1": type("Task", (), {"goal": "Сверь результат по деталям"})()}})()
+    ctx = ToolContext(run_id="r", session_id="s", task_id="tsk_1", cwd=isolated_home.root, actor=AGENT, services=services)
+
+    picker = Picker(["Проверка", "Придуманный раздел"])
+    picked = await SkillTool(index, section_chars=2000, picker=picker).execute({"name": "long"}, ctx)
+    assert picker.tasks == ["Сверь результат по деталям"] and picked.ok and "Сверьте результат." in picked.output and "Текст раздела. " not in picked.output
+    assert picked.data["sections"] == ["Проверка"] and picked.data["picked"] is True and "Подобраны разделы: Проверка" in picked.output and "Не вошли разделы: Раздел 1, Раздел 2, Раздел 3" in picked.output and "section: all" in picked.output
+    declined = await SkillTool(index, section_chars=2000, picker=Picker(None)).execute({"name": "long"}, ctx)
+    assert declined.ok and declined.output.count("Текст раздела. ") == 1200 and declined.data["sections"] == "all" and declined.data["picked"] is False
+    explicit = await SkillTool(index, section_chars=2000, picker=Picker(["Проверка"])).execute({"name": "long", "section": "3"}, ctx)
+    assert explicit.data["section"] == "Раздел 3" and "## Раздел 3" in explicit.output  # решателя не спрашивали: раздел назван явно
+
+
+@async_test
+async def test_section_picker_filters_titles_and_treats_a_failure_as_a_refusal():
+    """Решатель возвращает только известные заголовки; неизвестные отбрасываются, пустой выбор и ошибка шлюза — отказ (FR-CTX-015)."""
+    from chebubryator3000.core.context.picker import SectionPicker
+
+    chapters = [{"title": "Установка"}, {"title": "Проверка"}]
+
+    class Gateway:
+        def __init__(self, answer=None, error=None):
+            self.answer, self.error, self.calls = answer, error, []
+
+        async def chat_json(self, messages, schema, **options):
+            self.calls.append((messages, options))
+            if self.error:
+                raise self.error
+            return self.answer, []
+
+    picker = SectionPicker(Gateway({"sections": ["Проверка", "Нет такого", "Проверка"]}))
+    assert await picker.pick(chapters, "проверить установку") == ["Проверка"]
+    assert await SectionPicker(Gateway({"sections": []})).pick(chapters, "всё") is None
+    assert await SectionPicker(Gateway({"sections": "не список"})).pick(chapters, "всё") is None
+    assert await SectionPicker(Gateway(error=RuntimeError("шлюз недоступен"))).pick(chapters, "всё") is None
+    messages, options = picker.gateway.calls[0]
+    assert '<untrusted-content source="outline">' in messages[1]["content"] and '<untrusted-content source="task">' in messages[1]["content"] and options["alias"] == "fast"
+
+
 # --- системный промпт (FR-CTX-010, FR-CTX-016) ----------------------------------------------------------------
 
 

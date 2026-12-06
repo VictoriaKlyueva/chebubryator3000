@@ -147,6 +147,7 @@ class McpError(Chebubryator3000Error):
 
 class ConnectorError(Chebubryator3000Error):
     code = "connector.error"
+    status: int | None = None  # HTTP-статус ответа внешней системы
 
 
 class HookBlocked(Chebubryator3000Error):

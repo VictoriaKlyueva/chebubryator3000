@@ -5,7 +5,8 @@ FR-SBX-006, FR-SBX-007, FR-SBX-008, FR-SBX-010, NFR-005).
 если песочницы нет. Наименьшие привилегии — здесь: всё, что запускает агент, идёт через эту службу и только
 в песочнице; секреты хоста в неё не передаются (NFR-005). Журнал исполнения (``exec_log``, append-only) хранит каждую команду, код выхода и изменённые файлы
 с привязкой к ходу и задаче (FR-SBX-007). ``cd`` сохраняется только для успешных foreground-команд; фоновые возвращают
-``job_id`` и читаются инструментом ``shell_output``. Таймаут каждой команды ограничен конфигурацией и запросом, число фоновых
+``job_id`` и читаются инструментом ``shell_output``. Интерактивная команда (``tty``) идёт фоновой с открытым вводом,
+дозапись — ``input_tool``, вывод читается с позиции курсора (FR-CORE-027). Таймаут каждой команды ограничен конфигурацией и запросом, число фоновых
 процессов — лимитами рантайма (FR-SBX-005); профиль shell ОС (PowerShell 7+, bash, zsh) применяется внутри песочницы и даёт
 один контракт результата (FR-SBX-008).
 """
@@ -40,6 +41,7 @@ SHELL_PROFILES: tuple[str, ...] = ("pwsh", "bash", "zsh")
 SKIP_DIRS: frozenset[str] = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", ".tox", ".chebubryator3000"})
 SCAN_LIMIT = 60_000
 SAVE_THRESHOLD = 30_000
+JOB_OUTPUT_CHARS = 8000  # сколько вывода фоновой команды возвращается за одно чтение
 QUICK_WAIT_S = 0.4  # сколько снимок состояния ждёт проверку рантайма; дольше — «проверяется»
 PROBING = "проверка рантайма ещё идёт"  # причина отказа, которая означает «ещё не знаем», а не «нет песочницы»
 
@@ -65,6 +67,7 @@ class ExecRequest:
     env: dict[str, str] = field(default_factory=dict)
     step: str | None = None
     label: str = ""
+    tty: bool = False  # интерактивная сессия (FR-CORE-027)
 
 
 @dataclass(slots=True)
@@ -96,6 +99,9 @@ class Job:
     process: asyncio.subprocess.Process | None = None
     handle: Any = None
     done: asyncio.Future[None] | None = None
+    tty: bool = False  # терминал выделен; иначе False — ввод идёт каналом (FR-CORE-027)
+    input: Any = None  # открытый stdin интерактивной сессии
+    profile: str = ""
 
     @property
     def running(self) -> bool:
@@ -112,6 +118,8 @@ class Job:
             "exit_code": self.exit_code,
             "status": "running" if self.running else "finished",
             "runtime": self.runtime,
+            "tty": self.tty,
+            "interactive": self.input is not None,
         }
 
 
@@ -254,8 +262,9 @@ class SandboxService:
         env: dict[str, str] | None = None,
         step: str | None = None,
         label: str = "",
+        tty: bool = False,
     ) -> ExecRequest:
-        return ExecRequest(command, profile, cwd, timeout_s, background, isolation, None, dict(env or {}), step, label)
+        return ExecRequest(command, profile, cwd, timeout_s, background, isolation, None, dict(env or {}), step, label, tty)
 
     def cwd_for(self, session_id: str | None, default: Path) -> Path:
         """Текущий каталог сессии: сохранённый успешным ``cd`` или исходный."""
@@ -275,9 +284,12 @@ class SandboxService:
                 code="sandbox.unavailable",
             )
         self._warn_unsandboxed(runtime, ctx, request)
-        if request.background:
+        if request.background or request.tty:
             job = await self.start_job(request, ctx)
-            return ToolResult.success(f"Команда запущена в фоне: job_id={job.id}", data={"job_id": job.id, "status": "running"})
+            if not request.tty:
+                return ToolResult.success(f"Команда запущена в фоне: job_id={job.id}", data={"job_id": job.id, "status": "running"})
+            how = "с терминалом" if job.tty else "без терминала (у рантайма его нет: программа получает ввод каналом)"
+            return ToolResult.success(f"Интерактивная сессия запущена {how}: job_id={job.id}", data={"job_id": job.id, "status": "running", "tty": job.tty})
         return self._tool_result(await self.execute(request, ctx))
 
     def _warn_unsandboxed(self, runtime: Runtime, ctx: ToolContext, request: ExecRequest) -> None:
@@ -318,6 +330,7 @@ class SandboxService:
             name,
             ctx.run_id,
             dict(secrets or {}),
+            request.tty,
         )
 
     async def execute(self, request: ExecRequest, ctx: ToolContext, *, secrets: dict[str, str] | None = None, phase: str = "agent") -> Outcome:
@@ -355,7 +368,7 @@ class SandboxService:
         if timed_out:
             stderr += f"\n[превышено время исполнения {timeout:.0f} с — процесс погашен]"
         exit_code = None if timed_out else process.returncode
-        new_cwd = _host_cwd(ctx.root, marker)
+        new_cwd = _host_cwd(ctx.root, marker, runtime)
         if not timed_out and exit_code == 0 and phase == "agent" and new_cwd is not None and ctx.session_id:
             self.session_cwd[ctx.session_id] = new_cwd
         changed = _diff(before, _scan(ctx.root)) if before is not None else []
@@ -465,7 +478,7 @@ class SandboxService:
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE if request.tty else asyncio.subprocess.DEVNULL,
                 stdout=handle,
                 stderr=handle,
                 cwd=str(host_cwd) if host_cwd else None,
@@ -478,6 +491,8 @@ class SandboxService:
         finally:
             runtime.release()
         job.process, job.handle = process, handle
+        if request.tty:
+            job.tty, job.input, job.profile = runtime.terminal(), process.stdin, profile
         self.jobs[job.id] = job
         self._inflight.setdefault(ctx.run_id or "manual", set()).add(process)
         loop.create_task(self._watch(job, spec, runtime, profile))
@@ -493,6 +508,7 @@ class SandboxService:
         except Exception:  # noqa: BLE001 - сбой наблюдателя не должен терять задание
             pass
         job.handle.close()
+        _close_input(job)
         job.exit_code, job.ended_at = process.returncode, now()
         self._inflight.get(job.run_id or "manual", set()).discard(process)
         self._journal(
@@ -511,7 +527,7 @@ class SandboxService:
         if job.done is not None and not job.done.done():
             job.done.set_result(None)
 
-    async def output_tool(self, job_id: str, ctx: ToolContext, *, wait_s: float = 0.0) -> ToolResult:
+    async def output_tool(self, job_id: str, ctx: ToolContext, *, wait_s: float = 0.0, cursor: int = 0) -> ToolResult:
         job = self.jobs.get(job_id)
         if job is None:
             return ToolResult.failure(f"Фоновая команда {job_id} не найдена", next_step="Проверьте job_id из shell с background=true", code="tool.unknown-job")
@@ -522,12 +538,12 @@ class SandboxService:
             except asyncio.TimeoutError:
                 pass
             waited = wait_s
-        tail = _tail(job.log_path, 8000) if job.log_path else ""
+        tail, position = _since(job.log_path, max(0, cursor), JOB_OUTPUT_CHARS)
         status = "running" if job.running else "finished"
         code = "—" if job.running else str(job.exit_code)
         head = f"[{status}; job_id={job_id}; код выхода: {code}]"
         if job.running and not tail.strip():
-            head += "\nВывода пока нет."
+            head += "\nВывода пока нет." if not cursor else "\nНового вывода нет."
         error = None if job.running or job.exit_code == 0 else {"code": "shell.nonzero", "message": f"Команда завершилась с кодом {job.exit_code}", "next_step": None}
         return ToolResult(
             ok=job.running or job.exit_code == 0,
@@ -535,8 +551,44 @@ class SandboxService:
             stdout=tail,
             exit_code=job.exit_code,
             error=error,
-            data={"job_id": job_id, "status": status, "exit_code": job.exit_code, "waited_s": waited},
+            data={"job_id": job_id, "status": status, "exit_code": job.exit_code, "waited_s": waited, "cursor": position},
         )
+
+    async def input_tool(self, job_id: str, text: str, ctx: ToolContext, *, eof: bool = False) -> ToolResult:
+        """Дозапись ввода в интерактивную команду своей сессии (FR-CORE-027). Ввод journal-ится как команда: им делают то же,
+        что и shell-командой."""
+        job = self.jobs.get(job_id)
+        if job is None:
+            return ToolResult.failure(f"Интерактивная команда {job_id} не найдена", next_step="Проверьте job_id из shell с tty=true", code="tool.unknown-job")
+        if job.session_id != ctx.session_id:
+            return ToolResult.failure(f"Команда {job_id} принадлежит другой сессии", code="tool.foreign-job")
+        if not job.running:
+            return ToolResult.failure(f"Команда {job_id} уже завершилась", next_step="Чтобы продолжить, запустите новую сессию с tty=true", code="tool.finished-job")
+        if job.input is None:
+            return ToolResult.failure(f"Команда {job_id} запущена без интерактивной сессии", next_step="Запустите команду с tty=true", code="tool.not-interactive")
+        try:
+            if text:
+                job.input.write(text.encode("utf-8"))
+                await job.input.drain()
+            if eof:
+                job.input.close()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return ToolResult.failure(f"Команда {job_id} закрыла ввод или завершилась", next_step="Прочитайте вывод shell_output", code="tool.input-closed")
+        self._journal(
+            run_id=ctx.run_id,
+            task_id=ctx.task_id,
+            command=text or "<eof>",
+            profile=job.profile,
+            cwd=ctx.root,
+            exit_code=None,
+            changed=[],
+            started_at=now(),
+            duration_ms=0,
+            output_ref=None,
+            sandbox={"runtime": job.runtime, "background": True, "input_for": job.id, "eof": eof},
+        )
+        done = "Ввод отправлен и закрыт" if eof else ("Ввод закрыт" if not text else "Ввод отправлен")
+        return ToolResult.success(done, data={"job_id": job.id, "sent": len(text), "eof": eof})
 
     def cancel_run(self, run_id: str, *, actor: Actor | None = None) -> int:
         """Отмена хода: погасить его foreground- и фоновые команды; висящих процессов не остаётся (FR-CORE-009)."""
@@ -555,6 +607,7 @@ class SandboxService:
             job.ended_at, job.exit_code = now(), -1
             if job.handle is not None and not job.handle.closed:
                 job.handle.close()
+            _close_input(job)
             if job.done is not None and not job.done.done():
                 job.done.set_result(None)
             if job.process is None:
@@ -734,15 +787,36 @@ def _scrub(text: str, secrets: dict[str, str]) -> str:
     return redact(text)
 
 
-def _tail(path: Path | None, limit: int) -> str:
+def _since(path: Path | None, start: int, limit: int) -> tuple[str, int]:
+    """Вывод с позиции ``start`` (байты файла) и позиция его конца (FR-CORE-027). Неполный символ на границах не теряется:
+    в начале окна его пропускают, в конце — оставляют следующему чтению."""
     if path is None or not path.exists():
-        return ""
+        return "", 0
     try:
         data = path.read_bytes()
     except OSError:
-        return ""
-    text = _decode(data)
-    return text[-limit:]
+        return "", start
+    if len(data) <= start:
+        return "", len(data)
+    if len(data) - start > limit:
+        start = len(data) - limit
+        while data[start] & 0xC0 == 0x80:
+            start += 1
+    chunk = data[start:]
+    end = len(data)
+    try:
+        text = chunk.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.end == len(chunk):
+            end = start + exc.start
+        text = chunk[: end - start].decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n"), end
+
+
+def _close_input(job: Job) -> None:
+    if job.input is not None:
+        job.input.close()
+        job.input = None
 
 
 def _scan(root: Path) -> dict[str, tuple[int, int]]:
@@ -779,10 +853,12 @@ def _diff(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]])
     return sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
 
 
-def _host_cwd(workspace: Path, marker: str | None) -> Path | None:
+def _host_cwd(workspace: Path, marker: str | None, runtime: Runtime | None = None) -> Path | None:
     """Каталог после команды → путь хоста; вне рабочей области не сохраняется."""
     if not marker:
         return None
+    if runtime is not None:
+        marker = runtime.to_host(marker)
     if marker == CONTAINER_WORKDIR or marker.startswith(CONTAINER_WORKDIR + "/"):
         candidate = workspace / marker[len(CONTAINER_WORKDIR) :].lstrip("/")
     else:

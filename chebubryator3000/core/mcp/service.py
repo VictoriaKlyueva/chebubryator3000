@@ -213,7 +213,7 @@ class McpGenericTool(Tool):
 class McpService:
     def __init__(self, core: Any) -> None:
         self.core = core
-        self.http = Http(timeout_s=DEFAULT_TIMEOUT_S)
+        self.http = Http(timeout_s=DEFAULT_TIMEOUT_S, proxy=getattr(core.config, "proxy", None))
         self._clients: dict[str, McpClient] = {}  # ключ описания → клиент
         self._by_name: dict[str, str] = {}  # имя сервера → ключ описания
         self._specs: dict[str, McpServerSpec] = {}  # имя сервера → описание последней попытки подключения

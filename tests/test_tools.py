@@ -310,6 +310,9 @@ async def test_shell_is_fail_closed_and_classified_against_workspace(workdir):
         async def output_tool(self, job_id: str, ctx: ToolContext, wait_s: float = 0) -> ToolResult:
             return ToolResult.success(f"job {job_id} done", data={"job_id": job_id})
 
+        async def input_tool(self, job_id: str, text: str, ctx: ToolContext, *, eof: bool = False) -> ToolResult:
+            return ToolResult.success("ввод отправлен", data={"job_id": job_id, "text": text, "eof": eof})
+
     served = mk_ctx(workdir, services=type("S", (), {"sandbox": Sandbox()})())
     done = await shell.execute({"command": "echo hi", "profile": "bash", "timeout": 30, "cwd": "sub"}, served)
     assert done.ok and done.exit_code == 0 and calls[-1]["profile"] == "bash" and calls[-1]["timeout_s"] == 30.0
@@ -317,6 +320,41 @@ async def test_shell_is_fail_closed_and_classified_against_workspace(workdir):
     background = await shell.execute({"command": "sleep 100", "background": True}, served)
     assert background.ok and calls[-1]["background"] is True and calls[-1]["timeout_s"] is None
     assert (await shell.execute({"command": "   "}, served)).error["message"] == "Пустая команда"
+    assert (await shell.execute({}, served)).error["message"] == "Пустая команда"
+
+
+@async_test
+async def test_interactive_session_is_started_in_background_and_fed_through_the_same_tool(workdir):
+    """Интерактивная программа запускается как фоновое задание с ``tty``, ввод дозаписывается тем же инструментом и
+    проходит его политику (FR-CORE-027)."""
+    shell = Shell()
+    calls: list[dict[str, Any]] = []
+
+    class Sandbox:
+        def request(self, command: str, **kw: Any) -> dict[str, Any]:
+            calls.append({"command": command, **kw})
+            return {"command": command}
+
+        async def run_tool(self, request: dict[str, Any], ctx: ToolContext) -> ToolResult:
+            return ToolResult.success("запущено", data={"job_id": "job_1"})
+
+        async def input_tool(self, job_id: str, text: str, ctx: ToolContext, *, eof: bool = False) -> ToolResult:
+            return ToolResult.success("ввод отправлен", data={"job_id": job_id, "text": text, "eof": eof})
+
+    served = mk_ctx(workdir, services=type("S", (), {"sandbox": Sandbox()})())
+    assert (await shell.execute({"command": "python3 -i", "tty": True}, served)).data == {"job_id": "job_1"}
+    assert calls[-1]["tty"] is True and calls[-1]["background"] is True and calls[-1]["timeout_s"] is None
+    line = await shell.execute({"job_id": "job_1", "input": "print(1)"}, served)
+    assert line.ok and line.data == {"job_id": "job_1", "text": "print(1)\n", "eof": False}
+    raw = await shell.execute({"job_id": "job_1", "input": "y", "raw": True}, served)
+    assert raw.data["text"] == "y" and (await shell.execute({"job_id": "job_1", "input": "да\n"}, served)).data["text"] == "да\n"
+    closed = await shell.execute({"job_id": "job_1", "eof": True}, served)
+    assert closed.ok and closed.data == {"job_id": "job_1", "text": "", "eof": True}
+    mixed = await shell.execute({"command": "ls", "job_id": "job_1", "input": "y"}, served)
+    assert mixed.error["code"] == "tool.invalid-args" and calls[-1]["command"] == "python3 -i"  # смешанный вызов до песочницы не дошёл
+    assert (await shell.execute({"job_id": "job_1"}, served)).error["message"] == "Пустой ввод"
+    assert shell.aspects({"job_id": "job_1", "input": "rm -rf ../build"}, served).effect == Effect.DESTROY
+    assert shell.aspects({"job_id": "job_1", "input": "import os"}, served).risk_level == RiskLevel.UNKNOWN
 
 
 @async_test

@@ -18,7 +18,7 @@ from chebubryator3000.core.gateway.catalog import DEFAULT_ALIASES
 from chebubryator3000.core.gateway.providers import host_of
 from chebubryator3000.core.gateway.setup import apply_settings, providers_table, store_key
 
-SETTINGS = ("mode", "provider", "model", "base_url", "key", "embed_provider", "embed_model", "context_window", "max_output", "budget_day")
+SETTINGS = ("mode", "provider", "model", "strong_model", "base_url", "key", "embed_provider", "embed_model", "context_window", "max_output", "budget_day")
 MODES = (
     {"id": "direct", "title": "Напрямую к провайдеру", "note": "Без LiteLLM: ядро само говорит с OpenAI-совместимым API провайдера. Ничего не нужно устанавливать."},
     {"id": "litellm", "title": "Через LiteLLM Proxy", "note": "Отдельный процесс-шлюз: знает все протоколы (в том числе Anthropic и Google), маршрутизирует алиасы. Нужно установить LiteLLM."},
@@ -39,6 +39,7 @@ def describe(core: Any) -> dict[str, Any]:
         "key_stored": keys.has(config.api_key_env),
         "key_names": keys.names(),
         "model": core.gateway.model_for("standard") if catalog.configured() else "",
+        "strong_model": next((name for name in catalog.targets("strong") if name not in catalog.targets("standard")), ""),
         "aliases": {alias: {"targets": catalog.targets(alias), "configured": catalog.configured(alias)} for alias in DEFAULT_ALIASES},
         "providers": [{**row, "key_stored": keys.has(row["key_env"])} for row in providers_table()],
         "health": dict(core.gateway.last_health),
@@ -83,9 +84,10 @@ def apply(core: Any, settings: dict[str, Any], *, actor: Actor | None = None) ->
     if unknown:
         raise ValidationError(f"Неизвестные настройки шлюза: {', '.join(unknown)}", code="gateway.settings")
     candidate = CoreConfig.from_dict(core.config.to_dict(), home=core.home)  # копия: работающую конфигурацию не трогаем
-    report = apply_settings(core.home, candidate, **{name: value for name, value in settings.items() if value not in (None, "")})
+    extra = {"strong_model": settings["strong_model"]} if "strong_model" in settings else {}  # пустое значение — вернуться за диалоговой моделью
+    report = apply_settings(core.home, candidate, **{name: value for name, value in settings.items() if name != "strong_model" and value not in (None, "")}, **extra)
     if actor is not None:
-        core.audit.record("gateway.settings", actor=actor, object=report["provider"], detail={name: report[name] for name in ("mode", "provider", "url", "model", "key_env", "key_stored")})
+        core.audit.record("gateway.settings", actor=actor, object=report["provider"], detail={name: report[name] for name in ("mode", "provider", "url", "model", "strong_model", "key_env", "key_stored")})
     return report
 
 

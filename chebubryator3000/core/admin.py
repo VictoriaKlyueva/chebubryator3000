@@ -30,7 +30,7 @@ from chebubryator3000.core.config import BudgetLimits, CoreConfig
 from chebubryator3000.core.diagnostics import automaton_report
 from chebubryator3000.core.errors import NotFound, ValidationError
 from chebubryator3000.core.events import Actor
-from chebubryator3000.core.evals.dataset import load_dataset
+from chebubryator3000.core.evals.builtin_sets import PREFIX, builtin_datasets, dataset_named
 from chebubryator3000.core.frameworks.mast import checklist
 from chebubryator3000.core.frameworks.presets import apply_preset
 from chebubryator3000.core.gateway import manager as gateway_manager
@@ -425,8 +425,18 @@ def operations() -> Operations:
             "run": _eval_run,
             "list": lambda core, args, actor: _need(core.evals, "evals").list(limit=int(args.get("limit") or 50)),
             "show": lambda core, args, actor: _eval_report(core, str(args["report_id"])),
-            "compare": lambda core, args, actor: _eval_report(core, _need(core.evals, "evals").save(core.evals.compare(str(args["first"]), str(args["second"]), by=actor)).id),
+            "compare": lambda core, args, actor: _eval_report(core, _need(core.evals, "evals").compare(str(args["first"]), str(args["second"]), by=actor).id),
             "from_traces": lambda core, args, actor: {"yaml": _need(core.evals, "evals").from_traces(list(args["task_ids"]), name=str(args.get("name") or "from-traces"))},
+            "builtin": lambda core, args, actor: _eval_builtin(),
+        },
+        "learning": {
+            "list": lambda core, args, actor: _need(core.learning, "learning").list(),
+            "show": lambda core, args, actor: _need(core.learning, "learning").describe(str(args["proposal_id"])),
+            "distill": lambda core, args, actor: _need(core.learning, "learning").distill([str(item) for item in args["task_ids"]], by=actor),
+            "propose": lambda core, args, actor: _need(core.learning, "learning").propose(str(args["report_id"]), dataset=str(args.get("dataset") or ""), base=str(args.get("base") or ""), by=actor),
+            "evaluate": lambda core, args, actor: _need(core.learning, "learning").evaluate(str(args["proposal_id"]), dataset=str(args.get("dataset") or ""), reruns=int(args.get("reruns") or 3), by=actor),
+            "apply": lambda core, args, actor: _need(core.learning, "learning").apply(str(args["proposal_id"]), scope=str(args.get("scope") or ""), scope_ref=str(args.get("scope_ref") or ""), by=actor),
+            "reject": lambda core, args, actor: _need(core.learning, "learning").reject(str(args["proposal_id"]), by=actor),
         },
         "blueprint": {
             "show": lambda core, args, actor: (plan.to_dict() if (plan := _need(core.readiness, "readiness").blueprint(_root(args))) is not None else None),
@@ -505,6 +515,12 @@ def operations() -> Operations:
             "set": lambda core, args, actor: core.budgets.set_limits(str(args.get("scope") or "owner"), str(args.get("ref") or ""), BudgetLimits(**dict(args["limits"])), source="config") or {"scope": args.get("scope") or "owner"},
         },
         "connector": {"names": lambda core, args, actor: core.connectors.names() if core.connectors is not None else []},
+        "channels": {
+            "list": lambda core, args, actor: {"channel": _need(core.channels, "channels").describe()},
+            "chats": lambda core, args, actor: _need(core.channels, "channels").chats(),
+            "set": lambda core, args, actor: _need(core.channels, "channels").enable(str(args.get("chat_id") or ""), mirror=args.get("mirror")),
+            "test": lambda core, args, actor: _need(core.channels, "channels").test(actor),
+        },
         "identity": {
             "whoami": lambda core, args, actor: core.identity.owner().to_dict(),
             "list": lambda core, args, actor: core.identity.list(kind=args.get("kind")),
@@ -541,9 +557,13 @@ def operations() -> Operations:
 
 
 async def _eval_run(core: Any, args: dict[str, Any], actor: Actor) -> Any:
-    dataset = load_dataset(str(args["dataset"]))
-    report = await _need(core.evals, "evals").run(dataset, list(args["variants"]) if args.get("variants") else None, reruns=int(args["reruns"]) if args.get("reruns") else None, by=actor)
-    return _eval_report(core, _need(core.evals, "evals").save(report).id)
+    dataset = dataset_named(str(args["dataset"]))
+    report = await _need(core.evals, "evals").run(dataset, list(args["variants"]) if args.get("variants") else None, reruns=int(args["reruns"]) if args.get("reruns") else None, by=actor, only=[str(name) for name in args["only"]] if args.get("only") else None)
+    return _eval_report(core, report.id)
+
+
+def _eval_builtin() -> Any:
+    return [{"name": PREFIX + name, "title": dataset.name, "track": dataset.track, "cases": len(dataset.cases), "terminal": len(dataset.terminal_cases()), "reruns": dataset.reruns, "holdout": len(dataset.split()[1]), "notes": dataset.notes} for name, dataset in builtin_datasets().items()]
 
 
 def _eval_report(core: Any, report_id: str) -> dict[str, Any]:

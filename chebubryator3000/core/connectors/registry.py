@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from chebubryator3000.core.connectors.base import Connector, ConnectorContext, OutboxWriteTool
+from chebubryator3000.core.connectors.channels import TelegramConnector
 from chebubryator3000.core.connectors.confluence import ConfluenceConnector
 from chebubryator3000.core.connectors.github import GitHubConnector
 from chebubryator3000.core.connectors.jira import JiraConnector
@@ -26,6 +27,7 @@ BUILTINS: dict[str, type[Connector]] = {
     "jira": JiraConnector,
     "confluence": ConfluenceConnector,
     "notify": NotifyConnector,
+    "telegram": TelegramConnector,
 }
 
 

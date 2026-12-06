@@ -121,6 +121,11 @@ class Home:
     def evals_dir(self) -> Path:
         return self.root / "evals"
 
+    @property
+    def learning_dir(self) -> Path:
+        """Предложения цикла улучшения: навыки и правки фреймворков из трасс (FR-MEM-011, FR-FW-023)."""
+        return self.root / "learning"
+
     # --- шлюз ----------------------------------------------------------------------
     @property
     def gateway_dir(self) -> Path:

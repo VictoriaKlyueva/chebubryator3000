@@ -686,6 +686,10 @@ MIGRATIONS: list[list[str]] = [
             created_at REAL NOT NULL
         )""",
     ],
+    # --- миграция 8: пробная установка фреймворка — только на сессию оценки предложения (FR-FW-023)
+    [
+        "ALTER TABLE installations ADD COLUMN trial INTEGER NOT NULL DEFAULT 0",
+    ],
 ]
 
 APPEND_ONLY_TABLES: tuple[str, ...] = ("events", "audit", "exec_log", "usage_records", "decision_ledger")

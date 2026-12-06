@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -33,6 +34,7 @@ class RateLimited(ConnectorError):
     def __init__(self, message: str, retry_after: float | None = None) -> None:
         super().__init__(message, code="connector.rate-limited")
         self.retry_after = retry_after
+        self.status = 429
 
 
 class Conflict(ConnectorError):
@@ -65,20 +67,23 @@ def retry_after_of(response: HttpResponse | None) -> float | None:
 
 
 def check(response: HttpResponse, what: str) -> HttpResponse:
-    """Статус внешней системы → типизированная ошибка: 429 и 5xx повторяются, остальные 4xx — нет."""
+    """Статус внешней системы → типизированная ошибка: 429 и 5xx повторяются, остальные 4xx — нет. У ошибки есть ``status``."""
     if response.ok:
         return response
     status = int(response.status)
     body = response.text()[:300]
     if status == 429:
-        raise RateLimited(f"{what}: внешний API просит притормозить (429): {body}", retry_after_of(response))
-    if status == 409:
-        raise Conflict(f"{what}: конфликт (409): {body}")
-    if status in (401, 403):
-        raise AuthFailed(f"{what}: внешняя система не приняла учётные данные ({status})")
-    if status in RETRIABLE_STATUSES:
-        raise ConnectorError(f"{what}: внешний API недоступен ({status}): {body}", code=f"connector.http.{status}")
-    raise Rejected(f"{what}: внешний API отклонил запрос ({status}): {body}")
+        error: ConnectorError = RateLimited(f"{what}: внешний API просит притормозить (429): {body}", retry_after_of(response))
+    elif status == 409:
+        error = Conflict(f"{what}: конфликт (409): {body}")
+    elif status in (401, 403):
+        error = AuthFailed(f"{what}: внешняя система не приняла учётные данные ({status})")
+    elif status in RETRIABLE_STATUSES:
+        error = ConnectorError(f"{what}: внешний API недоступен ({status}): {body}", code=f"connector.http.{status}")
+    else:
+        error = Rejected(f"{what}: внешний API отклонил запрос ({status}): {body}")
+    error.status = status
+    raise error
 
 
 @dataclass(slots=True)
@@ -91,6 +96,11 @@ class ConnectorAction:
     secrets: tuple[str, ...] = ()
     tool: str = ""
     parameters: dict[str, Any] = field(default_factory=lambda: {"type": "object", "properties": {}})
+    prepare: Callable[[dict[str, Any], ToolContext], dict[str, Any]] | None = None  # полезная нагрузка из рабочей области — в момент предложения
+    request_key: str = ""  # поле нагрузки, которым человек одобрил действие в цикле агента (пусто — вся нагрузка)
+
+    def hash_args(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return payload.get(self.request_key, payload) if self.request_key else payload
 
 
 @dataclass(slots=True)
@@ -239,8 +249,10 @@ class OutboxWriteTool(Tool):
         outbox = ctx.services.outbox if ctx.services is not None else None
         if outbox is None or not outbox.connectors.has(self.connector):
             return ToolResult.failure(f"Коннектор «{self.connector}» не подключён: добавьте его раздел в config.yaml", next_step="Укажите адрес и учётные данные коннектора", code="connector.missing")
+        prepare = self.spec_action.prepare
+        payload = prepare(args, ctx) if prepare is not None else {key: value for key, value in args.items() if key not in ("gate", "key")}
         approved = ctx.approvals.get(stable_hash(self.action_for_hash(args)))
-        outcome = await outbox.submit(ctx, self.connector, self.spec_action.name, args, preapproval=approved)
+        outcome = await outbox.submit(ctx, self.connector, self.spec_action.name, payload, preapproval=approved)
         item = outcome.item
         if outcome.waiting:
             return ToolResult.success("Предложение поставлено в очередь и ждёт одобрения человека: наружу оно уйдёт только после гейта.", data={"item": item.id, "status": item.status, "gate": "human"})

@@ -14,6 +14,8 @@ import random
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
 
@@ -60,12 +62,31 @@ class HttpError(ConnectorError):
 
 
 class Http:
-    def __init__(self, *, timeout_s: float = 30.0, headers: dict[str, str] | None = None, max_connections: int = 32) -> None:
+    def __init__(self, *, timeout_s: float = 30.0, headers: dict[str, str] | None = None, max_connections: int = 32, proxy: str | None = None) -> None:
         self.timeout_s = timeout_s
         self.headers = headers or {}
         self.max_connections = max_connections
+        self.proxy = proxy  # None — как у системы, "" — напрямую, иначе адрес прокси
         self._session: aiohttp.ClientSession | None = None
         self.trace_headers: bool = True
+
+    def _proxy(self, url: str) -> str | None:
+        """Прокси запроса: по умолчанию — как у системы (переменные окружения, на Windows — её настройка), поэтому ядро
+        работает там же, где и браузер владельца. Адреса на этом узле — всегда напрямую: шлюз и локальные серверы
+        через прокси недоступны."""
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if host in ("localhost", "::1") or host.startswith("127."):
+            return None
+        if self.proxy is None:
+            try:
+                if proxy_bypass(host):
+                    return None
+                found = getproxies().get(parsed.scheme) or ""
+            except Exception:  # noqa: BLE001 - настройка системы не читается: напрямую, как и без неё
+                return None
+            return found if found.partition("://")[0] in ("http", "https") else None
+        return self.proxy or None
 
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -103,6 +124,7 @@ class Http:
                 data=data,
                 headers=self._headers(headers),
                 timeout=aiohttp.ClientTimeout(total=timeout or self.timeout_s),
+                proxy=self._proxy(url),
             ) as resp:
                 body = await resp.read()
                 return HttpResponse(
@@ -142,6 +164,7 @@ class Http:
             json=json_body,
             headers=self._headers(headers),
             timeout=aiohttp.ClientTimeout(total=timeout, sock_connect=sock_connect if sock_connect is not None else 15, sock_read=sock_read),
+            proxy=self._proxy(url),
         )
 
     async def close(self) -> None:

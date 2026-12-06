@@ -528,8 +528,8 @@ def grant_matcher(action: dict[str, Any]) -> str:
     """Образец действия для гранта сессии: инструмент + первые слова команды (чтобы «на сессию» не стало индульгенцией)."""
     tool = str(action.get("tool", ""))
     args = action.get("args") or {}
-    if tool in ("shell", "bash", "powershell") or "command" in args:
-        command = str(args.get("command", ""))
+    if tool in ("shell", "bash", "powershell") or "command" in args or "input" in args:
+        command = str(args.get("command") or args.get("input") or "")
         parts = command.strip().split()
         return f"{tool}:" + " ".join(parts[:2])
     return f"{tool}:{args.get('path', args.get('pattern', ''))}"

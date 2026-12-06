@@ -285,8 +285,9 @@ class OutboxService:
         return self._approve(item, result, SYSTEM_ACTOR)
 
     def _policy_context(self, ctx: ToolContext) -> PolicyContext:
-        """Обстановка для политики: сессия, правила областей, потолки фреймворков. Потолок сети не учитывается —
-        он про сеть песочницы, а коннектор ходит наружу сам, после гейта."""
+        """Обстановка для политики: сессия, правила областей, потолки фреймворков. Без сессии (уведомление, хук) действуют
+        правила владельца и системы — запрет не перестаёт действовать от того, что сессии нет (I-09). Потолок сети не
+        учитывается — он про сеть песочницы, а коннектор ходит наружу сам, после гейта."""
         core = self.core
         session = core.sessions.get(ctx.session_id) if ctx.session_id else None
         ceilings = {key: value for key, value in core.policy_ceilings(ctx.session_id).items() if key != "network"} if ctx.session_id else {}
@@ -294,7 +295,7 @@ class OutboxService:
             session_id=ctx.session_id,
             workspace=ctx.root,
             mode=core.effective_mode(session) if session is not None else MODE_DEFAULT,
-            rules=core.rules_for(session) if session is not None else [],
+            rules=core.rules_for(session) if session is not None else ([*core.config_rules(), *core.rule_store.for_system()] if core.sessions is not None else []),
             step=ctx.step,
             cwd=ctx.cwd,
             project_id=ctx.project_id,
@@ -337,7 +338,7 @@ class OutboxService:
         """Ответ человека на это же действие уже получен (цикл агента спросил до вызова инструмента)."""
         if not preapproval or preapproval.get("decision") not in ("allow", "allow_session"):
             return None
-        action_hash = stable_hash({"tool": f"{item.connector}.{item.action}", "args": item.payload})
+        action_hash = stable_hash({"tool": f"{item.connector}.{item.action}", "args": self.connectors.get(item.connector).action(item.action).hash_args(item.payload)})
         interaction = self.core.interactions.get(str(preapproval.get("interaction_id") or ""))
         answered_by = preapproval.get("by") or {}
         if interaction is None or interaction.action_hash != action_hash or answered_by.get("kind") != "human":

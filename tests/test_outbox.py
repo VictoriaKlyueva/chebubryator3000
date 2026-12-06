@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import itertools
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -18,11 +20,12 @@ from aiohttp import web
 from chebubryator3000.core.agent import RunRequest
 from chebubryator3000.core.config import CoreConfig
 from chebubryator3000.core.container import CoreServices
-from chebubryator3000.core.errors import Chebubryator3000Error, HumanOnly
+from chebubryator3000.core.errors import Chebubryator3000Error, ConnectorError, HumanOnly
 from chebubryator3000.core.events import Actor
 from chebubryator3000.core.frameworks import validate
 from chebubryator3000.core.gateway import ModelCatalog
 from chebubryator3000.core.gateway import mock as gw
+from chebubryator3000.core.jsonutil import stable_hash
 from chebubryator3000.core.procedures import COMPLETED, WAITING, merge3
 from chebubryator3000.core.procedures.engine import _apply_delta, _state
 from chebubryator3000.core.sandbox import LocalRuntime
@@ -61,6 +64,10 @@ class Cloud:
         self._numbers = itertools.count(1)
         self._runner: Any = None
         self.url = ""
+        self.gh_refs: dict[str, str] = {"main": "b" * 40}
+        self.gh_commits: dict[str, dict[str, Any]] = {"b" * 40: {"message": "базовый коммит", "tree": "t" * 40, "parents": []}}
+        self.gh_blobs: dict[str, str] = {}
+        self.before_ref_write: Any = None
 
     def failing(self, method: str, status: int, headers: dict[str, str] | None = None, *, times: int = 1) -> None:
         self.failures.extend([(method, status, headers or {})] * times)
@@ -186,7 +193,53 @@ class Cloud:
                 return web.json_response([item for item in self.gh_comments if item["number"] == number])
             self.gh_comments.append({"number": number, "id": 700 + len(self.gh_comments), "body": str(body.get("body") or ""), "html_url": f"https://gh.test/c/{len(self.gh_comments)}"})
             return web.json_response(self.gh_comments[-1])
+        if path.startswith("/repos/octo/app/git/") or path == "/repos/octo/app/commits":
+            return self._git_data(request, path[len("/repos/octo/app") :], body)
         return web.json_response({"message": "неизвестный путь"}, status=404)
+
+    def _git_data(self, request: Any, path: str, body: dict[str, Any]) -> Any:
+        """Git Data API: ссылки, блобы, деревья и коммиты — как у GitHub (публикация ветки)."""
+        digest = lambda prefix, text: prefix + hashlib.sha1(str(text).encode()).hexdigest()  # noqa: E731 - короче для подставного API
+        if request.method == "GET" and path.startswith("/commits"):
+            head = self.gh_refs.get(str(request.query.get("sha") or ""))
+            if head is None:
+                return web.json_response({"message": "Not Found"}, status=404)
+            history, current = [], head
+            while current in self.gh_commits and len(history) < 30:
+                commit = self.gh_commits[current]
+                history.append({"sha": current, "commit": {"message": commit["message"]}})
+                current = commit["parents"][0] if commit["parents"] else ""
+            return web.json_response(history)
+        if request.method == "GET" and path.startswith("/git/commits/"):
+            commit = self.gh_commits.get(path[len("/git/commits/") :])
+            return web.json_response({"sha": path, "tree": {"sha": commit["tree"]}, "parents": commit["parents"]}) if commit else web.json_response({"message": "Not Found"}, status=404)
+        if request.method == "GET" and path.startswith("/git/refs/heads/"):
+            branch = path[len("/git/refs/heads/") :]
+            return web.json_response({"ref": f"refs/heads/{branch}", "object": {"sha": self.gh_refs[branch], "type": "commit"}}) if branch in self.gh_refs else web.json_response({"message": "Not Found"}, status=404)
+        if request.method == "POST" and path == "/git/blobs":
+            sha = digest("", body["content"])
+            self.gh_blobs[sha] = body["content"]
+            return web.json_response({"sha": sha})
+        if request.method == "POST" and path == "/git/trees":
+            sha = digest("", json.dumps([body.get("base_tree"), body["tree"]], sort_keys=True, ensure_ascii=False))
+            return web.json_response({"sha": sha})
+        if request.method == "POST" and path == "/git/commits":
+            sha = digest("", f"{body['message']}|{body['tree']}|{body['parents']}")
+            self.gh_commits[sha] = {"message": body["message"], "tree": body["tree"], "parents": body["parents"]}
+            return web.json_response({"sha": sha, "html_url": f"https://gh.test/commit/{sha}"})
+        if self.before_ref_write is not None and request.method == "PATCH":  # кто-то продвигает ветку посреди публикации
+            self.before_ref_write()
+            self.before_ref_write = None
+        branch = body.get("ref", "").removeprefix("refs/heads/") or path[len("/git/refs/heads/") :]
+        if request.method == "PATCH":
+            if branch not in self.gh_refs:
+                return web.json_response({"message": "Not Found"}, status=404)
+            if not body.get("force") and self.gh_refs[branch] != self.gh_commits[body["sha"]]["parents"][0]:
+                return web.json_response({"message": "Update is not a fast forward"}, status=422)
+        if request.method == "POST" and branch in self.gh_refs:
+            return web.json_response({"message": "Reference already exists"}, status=422)
+        self.gh_refs[branch] = body["sha"]
+        return web.json_response({"ref": f"refs/heads/{branch}", "object": {"sha": body["sha"], "type": "commit"}})
 
     # --- Confluence -------------------------------------------------------------------------------------------------
     async def confluence(self, request: Any) -> Any:
@@ -454,7 +507,110 @@ async def test_github_actions_are_idempotent_and_reads_are_untrusted(isolated_ho
         assert runs.ok and '<untrusted-content source="github">' in runs.output and '"conclusion": "failure"' in runs.output  # чтение наружу — данные, не инструкции (FR-CTX-008)
         file = await core.registry.execute("github_get_file", {"path": "src/b.py"}, ctx)
         assert "print('hello')" in file.output
-        assert sorted(tool.name for tool in core.connectors.tools()) == ["confluence_get_page", "confluence_search", "confluence_upsert_page", "github_comment", "github_create_issue", "github_get_file", "github_get_pr", "github_list_runs", "github_merge_pr", "github_open_pr", "github_search_issues", "jira_comment", "jira_create_issue", "jira_get_issue", "jira_search", "jira_transition", "notify_send"]
+        assert sorted(tool.name for tool in core.connectors.tools()) == ["confluence_get_page", "confluence_search", "confluence_upsert_page", "github_comment", "github_create_issue", "github_get_file", "github_get_pr", "github_list_runs", "github_merge_pr", "github_open_pr", "github_push_branch", "github_search_issues", "jira_comment", "jira_create_issue", "jira_get_issue", "jira_search", "jira_transition", "notify_send"]
+    finally:
+        await core.close()
+        await cloud.stop()
+
+
+@async_test
+async def test_push_branch_publishes_workspace_files_after_a_human_approves(isolated_home, workdir):
+    """Публикация ветки (FR-TEAM-002, FR-AST-005): файлы читаются из рабочей области в момент предложения и лежат
+    в аутбоксе на виду у человека; наружу ветка уходит только после его решения — коммит через Git Data API, без force и
+    не в основную ветку. Одобрение из цикла агента второго вопроса не вызывает, повтор отправки — тот же коммит; секреты,
+    не-текст и пути вне рабочей области не публикуются (I-17)."""
+    cloud = Cloud()
+    await cloud.start()
+    core = await core_of(isolated_home, cloud)
+    try:
+        session, _task, ctx = work(core, workdir)
+        write(workdir / "notes.txt", "заметка\n")
+        write(workdir / "src" / "app.py", "print('привет')\n")
+        (workdir / "run.sh").write_bytes(b"echo hi\n")
+        if os.name != "nt":
+            os.chmod(workdir / "run.sh", 0o755)  # noqa: PTH103 - бит исполнения проверяет публикация
+        (workdir / ".env").write_text("GITHUB_TOKEN=sk-test-github-secret\n")
+        (workdir / "logo.png").write_bytes(b"\x89PNG\x00\x01")
+        tool = core.registry.get("github_push_branch")
+        args = {"branch": "feat/notes", "message": "Заметки и приложение", "files": ["notes.txt", "src/app.py", "run.sh"]}
+        request = core.registry.policy_request(tool.name, args, ctx)
+        assert request.risk_class == "external" and request.aspects.effect == "additive" and tool.deferred and "github.push_branch" in core.procedures.actions.names()
+        for files in ([".env"], ["logo.png"], ["nope.txt"], []):
+            refused = await core.registry.execute(tool.name, {**args, "files": files}, ctx)
+            assert refused.error["code"] == "connector.payload" and core.outbox.list() == []  # секретное и недоступное не предлагается
+        assert (await core.registry.execute(tool.name, {**args, "files": [str(isolated_home.root / "config.yaml")]}, ctx)).error["code"] == "tool.path-outside-workspace" and core.outbox.list() == []
+        queued = await core.registry.execute(tool.name, args, ctx)
+        assert queued.ok and "ждёт одобрения" in queued.output and [row for row in cloud.requests if "/git/" in row["path"]] == []
+        item = core.outbox.list()[0]
+        executable = bool((workdir / "run.sh").stat().st_mode & 0o111)
+        assert item.needs_human and item.payload["request"] == args and [entry["path"] for entry in item.payload["files"]] == ["notes.txt", "src/app.py", "run.sh"]
+        assert [entry["content"] for entry in item.payload["files"]] == ["заметка\n", "print('привет')\n", "echo hi\n"] and item.payload["files"][2]["executable"] is executable
+        core.interactions.answer(item.interaction_id, {"decision": "allow"}, by=OWNER, interface="web")
+        count = await core.outbox.flush()
+        published = core.outbox.get(item.id)
+        assert count == 1, (published.status, published.error, published.gate_result, published.attempts)
+        head = cloud.gh_refs["feat/notes"]
+        assert published.sent and published.response == {"branch": "feat/notes", "commit": head[:12], "parent": "b" * 12, "files": 3, "created": True, "url": "https://github.com/octo/app/tree/feat/notes", "existed": False}
+        commit = next(row["body"] for row in cloud.requests if row["path"].endswith("/git/commits") and row["method"] == "POST")
+        tree = next(row["body"] for row in cloud.requests if row["path"].endswith("/git/trees"))
+        assert commit["parents"] == ["b" * 40] and commit["message"].startswith("Заметки и приложение") and commit["message"].count("chebubryator3000:") == 1
+        assert tree["base_tree"] == "t" * 40 and [entry["mode"] for entry in tree["tree"]] == ["100644", "100644", "100755" if executable else "100644"]
+        assert cloud.gh_blobs == {hashlib.sha1(text.encode()).hexdigest(): text for text in ("заметка\n", "print('привет')\n", "echo hi\n")}
+        assert cloud.gh_refs["main"] == "b" * 40  # основная ветка не тронута
+        core.db.execute("UPDATE outbox SET status = 'approved', attempts = 0 WHERE id = ?", (item.id,))  # ответ потерян после отправки: повтор того же предложения
+        assert (await core.outbox.deliver(item.id)).response["existed"] is True and len(cloud.gh_commits) == 2
+
+        # ответ человека на это же действие, полученный в цикле агента раньше, — второго вопроса не будет
+        again = {**args, "message": "Ещё раз"}
+        action = tool.action_for_hash(again)
+        payload, action_hash = core.interactions.approval_payload(action=action, reason="спросил цикл")
+        earlier = core.interactions.open_request("approval", "Одобрение: github_push_branch", payload, session_id=session.id, actor=AGENT, action_hash=action_hash)
+        core.interactions.answer(earlier, {"decision": "allow", "comment": "можно"}, by=OWNER, interface="cli")
+        ctx.approvals[stable_hash(action)] = {"decision": "allow", "comment": "можно", "by": {"kind": "human", "id": OWNER.id, "name": "Владелец"}, "interaction_id": earlier}
+        direct = await core.registry.execute(tool.name, again, ctx)
+        assert direct.ok and "Отправлено" in direct.output and core.interactions.pending() == []
+        assert direct.data["response"]["created"] is False and direct.data["response"]["parent"] == head[:12] and cloud.gh_refs["feat/notes"] != head
+
+        connector = core.connectors.get("github")
+        for bad in ({"branch": "main"}, {"branch": "-delete"}, {"branch": "a..b"}, {"branch": "feat/x", "message": "  "}):
+            data = {**args, **bad, "files": [{"path": "notes.txt", "content": "заметка\n"}]}
+            with pytest.raises(ConnectorError) as refused:
+                await connector.send("push_branch", data, idempotency_key=f"key-{bad['branch']}-{len(cloud.requests)}")
+            assert refused.value.code == "connector.payload"
+        moved = {**args, "branch": "moved", "message": "Гонка", "files": [{"path": "notes.txt", "content": "x"}]}
+        await connector.send("push_branch", moved, idempotency_key="key-moved-1")
+        foreign = "f" * 40
+        cloud.gh_commits[foreign] = {"message": "чужой коммит", "tree": "t" * 40, "parents": [cloud.gh_refs["moved"]]}
+        cloud.before_ref_write = lambda: cloud.gh_refs.__setitem__("moved", foreign)  # ветку продвинули, пока шла публикация
+        with pytest.raises(ConnectorError) as clash:
+            await connector.send("push_branch", {**moved, "message": "Поверх"}, idempotency_key="key-moved-2")
+        assert clash.value.code == "connector.conflict" and cloud.gh_refs["moved"] == foreign
+    finally:
+        await core.close()
+        await cloud.stop()
+
+
+@async_test
+async def test_github_token_added_from_the_interface_is_picked_up_without_restart(isolated_home, workdir):
+    """Токен GitHub читается из хранилища при каждом запросе: записанный или сменённый владельцем после старта ядра —
+    сразу в деле, без перезапуска (FR-ROLE-010)."""
+    cloud = Cloud()
+    await cloud.start()
+    core = await core_of(isolated_home, cloud)
+    try:
+        _session, _task, ctx = work(core, workdir)
+        seen = [None]
+
+        async def read() -> str:
+            assert (await core.registry.execute("github_get_file", {"path": "src/b.py"}, ctx)).ok
+            seen[0] = next(row["authorization"] for row in reversed(cloud.requests) if row["path"].endswith("/contents/src/b.py"))
+            return str(seen[0])
+
+        assert await read() == f"Bearer {SECRET}"
+        core.secrets.set("GITHUB_TOKEN", "gh-test-rotated-0002")
+        assert await read() == "Bearer gh-test-rotated-0002"
+        core.secrets.delete("GITHUB_TOKEN")
+        assert await read() not in (f"Bearer {SECRET}", "Bearer gh-test-rotated-0002")  # дальше — переменные окружения или gh
     finally:
         await core.close()
         await cloud.stop()
