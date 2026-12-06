@@ -120,7 +120,8 @@ class GateRunner:
         return GateOutcome(passed, ACTION, f"{name}: {'пройдено' if passed else 'не пройден'}\n{render_report(output)}", {"automatic": True, "action": name, "report": output})
 
     async def _files(self, verifier: dict[str, Any], ctx: ToolContext) -> GateOutcome:
-        paths = [str(p) for p in (verifier.get("paths") or [])]
+        raw = verifier.get("paths") or verifier.get("path") or []  # одиночный «path» схема и проверка допускают — как у regex
+        paths = [str(p) for p in (raw if isinstance(raw, list) else [raw])]
         if not paths:
             return GateOutcome(False, FILE_EXISTS, "В гейте не заданы пути", {"automatic": True})
         missing: list[str] = []

@@ -841,6 +841,11 @@ async def test_example_sdd_openspec_runs_end_to_end(isolated_home, workdir):
         finally:
             answering.cancel()
         await core.hooks.drain()  # событие узла может попасть в шину уже после того, как экземпляр покинул активные статусы
+        for _attempt in range(200):  # одобренное отправляется в фоне — дождаться, пока хук дойдёт до отправки
+            if all(item.status == "sent" for item in core.outbox.list()):
+                break
+            await core.outbox.flush()
+            await asyncio.sleep(0.05)
         assert done.status == COMPLETED and core.tasks.get(task.id).status == TaskStatus.DONE, done.to_dict()
         assert done.nodes["approve_change"]["actor"][0] == "human" and done.nodes["publish"]["output"]["ok"] and done.nodes["close_epic"]["output"]["status"] == "sent"
         # Jira: эпик создан по ключу изменения, закрыт тем же ключом; Confluence: страница возможности

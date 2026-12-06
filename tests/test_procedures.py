@@ -242,18 +242,20 @@ async def test_code_steps_and_the_terminal_gate_close_the_task_without_a_single_
 async def test_validator_paths_and_patterns_receive_the_inputs_of_the_procedure_and_the_installation_parameters(isolated_home, workdir):
     """Пути, образец и файл схемы валидатора получают вводы процедуры и параметры установки (FR-FW-017): на настоящей
     модели фреймворк по описанию писал specs/{change}/spec.md, а гейт «файл существует» трижды «не находил» его —
-    искал файл с буквальными скобками в имени."""
+    искал файл с буквальными скобками в имени. Одиночный «path» — тоже путь: модель по описанию пишет его, проверка
+    манифеста допускает, а гейт отвечал «не заданы пути»."""
     manifest = merged(manifest_of(), {
         "parameters": {"spec_dir": {"type": "string", "default": "specs"}},
         "task_kinds": {"spec": {"title": "Спецификация", "procedure": "spec"}},
         "validators": {
             "spec_file": {"type": "file_exists", "paths": ["${spec_dir}/{change}/spec.md"]},
+            "spec_single": {"type": "file_exists", "path": "${spec_dir}/{change}/spec.md"},
             "spec_words": {"type": "regex", "pattern": "## Сценарии", "paths": ["${spec_dir}/{change}/spec.md"]},
         },
         "procedures": {"spec": {
             "inputs": ["change"],
-            "nodes": {"file": {"kind": "gate", "validator": "spec_file"}, "words": {"kind": "gate", "validator": "spec_words"}},
-            "edges": [{"from": "file", "to": "words", "when": "passed"}],
+            "nodes": {"file": {"kind": "gate", "validator": "spec_file"}, "single": {"kind": "gate", "validator": "spec_single"}, "words": {"kind": "gate", "validator": "spec_words"}},
+            "edges": [{"from": "file", "to": "single", "when": "passed"}, {"from": "single", "to": "words", "when": "passed"}],
         }},
     })
     manifest.update(id="spec-flows", name="Спецификации")  # та же версия «flows» с другим содержимым не принимается
@@ -269,6 +271,8 @@ async def test_validator_paths_and_patterns_receive_the_inputs_of_the_procedure_
             steps = core.procedures.steps(run.id)
             assert run.status == expected, (change, run.status, run.awaiting)
             assert steps[0]["outputs"]["passed"] is (change == "greet") and change in steps[0]["outputs"]["evidence"] and "{change}" not in steps[0]["outputs"]["evidence"]
+            if change == "greet":
+                assert steps[1]["outputs"]["passed"] is True and change in steps[1]["outputs"]["evidence"] and "не заданы пути" not in steps[1]["outputs"]["evidence"]
         assert core.tasks.get(task.id).status == TaskStatus.BLOCKED and server.requests == []  # нет файла — задача возвращена человеку, модель не звалась
     finally:
         await finish(core, server)
