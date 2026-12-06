@@ -11,6 +11,7 @@ import json
 import queue
 import threading
 import urllib.error
+import itertools
 import urllib.request
 from collections import deque
 from collections.abc import Callable
@@ -60,6 +61,7 @@ class Span:
     status: str = "unset"  # unset | ok | error
     status_message: str = ""
     events: list[dict[str, Any]] = field(default_factory=list)
+    seq: int = field(default_factory=itertools.count().__next__)  # порядок создания: это и есть порядок начала, даже если системные часы шагнули назад
 
     def set_attribute(self, key: str, value: Any) -> None:
         self.attributes[key] = value
@@ -331,7 +333,7 @@ class Tracer:
     def spans_of(self, trace_id: str) -> list[Span]:
         """Спаны трассы из памяти ядра (в порядке начала)."""
         memory = self.memory
-        return sorted(memory.trace(trace_id), key=lambda s: s.start_time_ns) if memory else []
+        return sorted(memory.trace(trace_id), key=lambda s: s.seq) if memory else []
 
     def recent(self, limit: int = 200, **match: Any) -> list[Span]:
         memory = self.memory

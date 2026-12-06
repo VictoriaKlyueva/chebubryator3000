@@ -128,10 +128,10 @@ class SessionService:
             clauses.append("project_id = ?")
             params.append(project_id)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        return [Session.from_row(r) for r in self.db.query(f"SELECT * FROM sessions{where} ORDER BY updated_at DESC LIMIT ?", [*params, limit])]
+        return [Session.from_row(r) for r in self.db.query(f"SELECT * FROM sessions{where} ORDER BY updated_at DESC, rowid DESC LIMIT ?", [*params, limit])]
 
     def for_task(self, task_id: str) -> list[Session]:
-        return [Session.from_row(r) for r in self.db.query("SELECT * FROM sessions WHERE task_id = ? ORDER BY created_at", (task_id,))]
+        return [Session.from_row(r) for r in self.db.query("SELECT * FROM sessions WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
 
     # --- изменения --------------------------------------------------------------------------------------------------
     def update(self, session_id: str, **fields: Any) -> Session:

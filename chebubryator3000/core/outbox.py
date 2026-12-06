@@ -159,7 +159,7 @@ class OutboxService:
                 clauses.append(f"{column} = ?")
                 params.append(value)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        return [_item(row) for row in self.db.query(f"SELECT * FROM outbox{where} ORDER BY created_at DESC LIMIT ?", [*params, limit])]
+        return [_item(row) for row in self.db.query(f"SELECT * FROM outbox{where} ORDER BY created_at DESC, rowid DESC LIMIT ?", [*params, limit])]
 
     # --- предложение и гейт ---------------------------------------------------------------------------------------
     async def propose(
@@ -458,7 +458,7 @@ class OutboxService:
             if item is None or interaction is None or interaction.state == "pending":
                 continue
             self._apply_answer(item, interaction)
-        due = [str(row["id"]) for row in self.db.query("SELECT id FROM outbox WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at", (APPROVED, now()))]
+        due = [str(row["id"]) for row in self.db.query("SELECT id FROM outbox WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at, rowid", (APPROVED, now()))]
         sent = 0
         for item_id in due:
             if (await self.deliver(item_id)).sent:

@@ -189,13 +189,13 @@ class RunService:
         return before
 
     def last_active(self, session_id: str) -> Run | None:
-        row = self.db.one("SELECT * FROM runs WHERE session_id = ? AND status IN (?, ?) ORDER BY started_at DESC LIMIT 1", (session_id, RUNNING, INTERRUPTED))
+        row = self.db.one("SELECT * FROM runs WHERE session_id = ? AND status IN (?, ?) ORDER BY started_at DESC, rowid DESC LIMIT 1", (session_id, RUNNING, INTERRUPTED))
         return Run.from_row(row) if row else None
 
     def interrupted(self, session_id: str | None = None) -> list[Run]:
         """Ходы, прерванные перезапуском или сбоем ядра и ещё не разрешённые человеком (NFR-004)."""
         clause, params = (" AND session_id = ?", [session_id]) if session_id else ("", [])
-        return [Run.from_row(r) for r in self.db.query(f"SELECT * FROM runs WHERE status = ?{clause} ORDER BY started_at", [INTERRUPTED, *params])]
+        return [Run.from_row(r) for r in self.db.query(f"SELECT * FROM runs WHERE status = ?{clause} ORDER BY started_at, rowid", [INTERRUPTED, *params])]
 
 
 __all__ = ["ACTIVE", "CANCELLED", "COMPLETED", "FAILED", "INTERRUPTED", "PROCEDURE_PROFILE", "QUEUED", "RUNNING", "STOPPED", "Run", "RunService"]

@@ -132,6 +132,25 @@ def sandbox_env(extra: dict[str, str] | None = None, *, local: bool = False, win
     return env
 
 
+GIT_BASH: tuple[str, ...] = ("C:/Program Files/Git/bin/bash.exe", "C:/Program Files (x86)/Git/bin/bash.exe")
+
+
+def shell_binary(name: str) -> str | None:
+    """Настоящий ``bash`` или ``sh``. На Windows ``bash.exe`` в System32 — это запуск WSL без дистрибутива, а не shell:
+    такой пропускается, и берётся Git Bash — дальше по PATH и в стандартных местах установки."""
+    found = shutil.which(name)
+    if not sys.platform.startswith("win"):
+        return found
+    system32 = os.path.normcase(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")) + os.sep
+    folders = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item]
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [found, *(str(Path(folder) / f"{name}.exe") for folder in folders), *GIT_BASH, os.path.join(local, "Programs", "Git", "bin", f"{name}.exe")]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file() and not os.path.normcase(os.path.abspath(candidate)).startswith(system32):
+            return candidate
+    return None
+
+
 class Runtime:
     """Рантайм: проверка доступности, сборка команды запуска, гарантированное погашение."""
 
@@ -208,8 +227,9 @@ class LocalRuntime(Runtime):
         if profile == "zsh" and shutil.which("zsh"):
             return ["zsh", "-c"]
         for candidate in ("bash", "sh"):
-            if shutil.which(candidate):
-                return [candidate, "-c"]
+            found = shell_binary(candidate)
+            if found:
+                return [found, "-c"]
         if self.windows:
             return ["cmd", "/c"]
         return ["sh", "-c"]
@@ -683,6 +703,7 @@ __all__ = [
     "first_available",
     "sandbox_env",
     "seccomp_filter",
+    "shell_binary",
     "split_marker",
     "wrap_command",
 ]

@@ -297,7 +297,13 @@ async def test_a_turn_interrupted_by_a_core_restart_does_not_lock_the_session(is
     Дальше решает человек: новое сообщение продолжает разговор с последнего события, сообщение без текста продолжает
     сам прерванный ход, «стоп» отменяет его и освобождает сессию. Раньше такая сессия навсегда оставалась занятой:
     сообщение вставало в очередь, а продолжить или отменить ход было нельзя из любого интерфейса."""
-    api, server = await make(isolated_home, gw.text("Продолжаю с того места"), gw.text("Готово"))
+    release = asyncio.Event()
+
+    async def held(_body: dict[str, Any]) -> dict[str, Any]:  # ход стоит, пока проверка не увидит, что он идёт: на быстрой машине он успел бы завершиться
+        await release.wait()
+        return gw.text("Продолжаю с того места")
+
+    api, server = await make(isolated_home, gw.handler(held), gw.text("Готово"))
     try:
         session = await api.create_session(cwd=str(workdir), interface="web", title="Сборка")
         sid = session["id"]
@@ -316,6 +322,7 @@ async def test_a_turn_interrupted_by_a_core_restart_does_not_lock_the_session(is
         # --- a new message continues the conversation from the last event
         started = await api.submit_message(sid, "Дальше: собери тесты", interface="web", queue=True)  # очередь не нужна: ход не идёт
         assert started["status"] == "running" and started["run_id"] != stale
+        release.set()
         final = await api.wait_run(started["run_id"], timeout_s=20)
         assert final["status"] == "completed" and final["text"] == "Продолжаю с того места" and final["meta"]["resumed_from"] == stale
         old = api.core.runs.get(stale)

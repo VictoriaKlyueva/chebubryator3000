@@ -119,7 +119,7 @@ class SessionGrants:
         """Кто выдал подходящий грант (или ``None``); грант не переносится на другой инструмент или действие."""
         row = self.db.one(
             "SELECT * FROM session_grants WHERE session_id = ? AND tool = ? AND (matcher = ? OR matcher = '*')"
-            " AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 1",
+            " AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id, tool, matcher, now()),
         )
         if row is None:
@@ -131,7 +131,7 @@ class SessionGrants:
         return int(cur.rowcount or 0)
 
     def list(self, session_id: str) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.db.query("SELECT * FROM session_grants WHERE session_id = ? ORDER BY created_at", (session_id,))]
+        return [dict(r) for r in self.db.query("SELECT * FROM session_grants WHERE session_id = ? ORDER BY created_at, rowid", (session_id,))]
 
 
 class InteractionService:
@@ -484,13 +484,13 @@ class InteractionService:
     def pending(self, session_id: str | None = None) -> list[Interaction]:
         """Ожидающие запросы — видны и отвечаются из любого канала (FR-UI-013)."""
         if session_id:
-            rows = self.db.query("SELECT * FROM interactions WHERE session_id = ? AND state = 'pending' ORDER BY created_at", (session_id,))
+            rows = self.db.query("SELECT * FROM interactions WHERE session_id = ? AND state = 'pending' ORDER BY created_at, rowid", (session_id,))
         else:
-            rows = self.db.query("SELECT * FROM interactions WHERE state = 'pending' ORDER BY created_at")
+            rows = self.db.query("SELECT * FROM interactions WHERE state = 'pending' ORDER BY created_at, rowid")
         return [_interaction(r) for r in rows]
 
     def history(self, session_id: str, *, limit: int = 100) -> list[Interaction]:
-        return [_interaction(r) for r in self.db.query("SELECT * FROM interactions WHERE session_id = ? ORDER BY created_at DESC LIMIT ?", (session_id, limit))]
+        return [_interaction(r) for r in self.db.query("SELECT * FROM interactions WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?", (session_id, limit))]
 
     def cancel_run(self, run_id: str, actor: Actor, reason: str = "") -> int:
         """Отмена хода закрывает его ожидающие запросы. Закрытие — событие журнала (FR-UI-013): каждый канал убирает

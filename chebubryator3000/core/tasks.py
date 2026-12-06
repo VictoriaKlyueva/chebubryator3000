@@ -343,7 +343,7 @@ class TaskService:
             else:
                 clauses.append("parent_id IS NULL")
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        rows = self.db.query(f"SELECT * FROM tasks{where} ORDER BY created_at DESC LIMIT ?", [*params, limit])
+        rows = self.db.query(f"SELECT * FROM tasks{where} ORDER BY created_at DESC, rowid DESC LIMIT ?", [*params, limit])
         tasks = [Task.from_row(r) for r in rows]
         return sorted(tasks, key=lambda t: (PRIORITY_ORDER.get(t.priority, 2), -t.created_at))
 
@@ -450,7 +450,7 @@ class TaskService:
             row = self.db.one("SELECT * FROM gate_results WHERE id = ? AND task_id = ?", (gate_result_id, task.id))
         if row is None:
             row = self.db.one(
-                "SELECT * FROM gate_results WHERE task_id = ? AND result = 'pass' AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+                "SELECT * FROM gate_results WHERE task_id = ? AND result = 'pass' AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 (task.id, since),
             )
         if row is None or float(row["created_at"]) < since:
@@ -521,7 +521,7 @@ class TaskService:
         return self.transition(task_id, TaskStatus.BLOCKED, actor, session_id=session_id, reason="исчерпаны попытки доработки", detail=detail)
 
     def gate_results(self, task_id: str) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.db.query("SELECT * FROM gate_results WHERE task_id = ? ORDER BY created_at", (task_id,))]
+        return [dict(r) for r in self.db.query("SELECT * FROM gate_results WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
 
     # --- предложения изменений ------------------------------------------------------------------------------------
     def propose(
@@ -576,7 +576,7 @@ class TaskService:
         return _changeset(row) if row else None
 
     def changesets(self, task_id: str) -> list[ChangeSet]:
-        return [_changeset(r) for r in self.db.query("SELECT * FROM changesets WHERE task_id = ? ORDER BY created_at", (task_id,))]
+        return [_changeset(r) for r in self.db.query("SELECT * FROM changesets WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
 
     def set_changeset_status(self, changeset_id: str, status: str, review: dict[str, Any] | None = None) -> ChangeSet:
         """Ревью и интеграция предложения изменений — люди и агенты по одним проектным правилам (FR-TEAM-001, FR-TEAM-004)."""
@@ -754,7 +754,7 @@ class TaskService:
         return {"id": cid, "task_id": task_id, "changeset_id": changeset_id, "author": actor.to_dict(), "body": body, "created_at": ts}
 
     def comments(self, task_id: str) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.db.query("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at", (task_id,))]
+        return [dict(r) for r in self.db.query("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
 
     # --- бюджет задачи -------------------------------------------------------------------------------------------------
     def set_budget(self, task_id: str, budget: dict[str, Any], *, source: str = "task") -> None:

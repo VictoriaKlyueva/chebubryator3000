@@ -204,7 +204,7 @@ class EvalService:
         return report
 
     def list(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        rows = self.core.db.query("SELECT * FROM eval_reports ORDER BY created_at DESC LIMIT ?", (limit,))
+        rows = self.core.db.query("SELECT * FROM eval_reports ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))
         return [_report(row).to_dict(with_results=False) for row in rows]
 
     def save(self, report: EvalReport) -> EvalReport:

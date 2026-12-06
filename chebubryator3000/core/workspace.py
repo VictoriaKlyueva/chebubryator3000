@@ -134,7 +134,7 @@ class WorkspaceService:
 
     def list(self, *, task_id: str | None = None, root: str | None = None) -> list[Snapshot]:
         if task_id:
-            return [_snapshot(r) for r in self.db.query("SELECT * FROM workspace_snapshots WHERE task_id = ? ORDER BY created_at", (task_id,))]
+            return [_snapshot(r) for r in self.db.query("SELECT * FROM workspace_snapshots WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
         return [_snapshot(r) for r in self.db.query("SELECT * FROM workspace_snapshots WHERE root IS ? OR ? IS NULL ORDER BY created_at", (root, root))]
 
     async def _git_snapshot(self, root: Path) -> tuple[str, dict[str, Any]]:

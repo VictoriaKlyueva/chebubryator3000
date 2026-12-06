@@ -130,7 +130,7 @@ async def test_mcp_servers_are_checked_added_and_removed_without_a_restart(isola
         assert added == {"added": True, "name": "web", "transport": "http", "source": "config", "ref": remote.url, "command": "", "args": [], "env": {}, "headers": {}, "timeout_s": 60.0, "auth": "", "connected": True, "tools": ["time"], "error": "", "logged_in": None, "has_refresh": None, "editable": True}
         assert yaml.safe_load(isolated_home.config_file.read_text("utf-8"))["mcp"] == [{"name": "web", "transport": "http", "url": remote.url}] and [spec.name for spec in core.mcp.owner_specs()] == ["web"]
         local = await api.admin("mcp", "add", {"server": STDIO_SPEC})
-        assert local["added"] and local["connected"] and sorted(local["tools"]) == ["drop", "echo", "fail", "has_token", "slow", "unknown"] and local["env"] == {"TEST_TOKEN": "TEST_TOKEN"} and local["timeout_s"] == 1.5
+        assert local["added"] and local["connected"] and sorted(local["tools"]) == ["drop", "echo", "fail", "has_token", "slow", "unknown"] and local["env"] == {"TEST_TOKEN": "TEST_TOKEN"} and local["timeout_s"] == 3.0
         assert [item["name"] for item in yaml.safe_load(isolated_home.config_file.read_text("utf-8"))["mcp"]] == ["web", "local"]
         rows = {row["name"]: row for row in await api.admin("mcp", "servers")}
         assert set(rows) == {"local", "web"} and all(row["connected"] and row["editable"] and row["source"] == "config" for row in rows.values())

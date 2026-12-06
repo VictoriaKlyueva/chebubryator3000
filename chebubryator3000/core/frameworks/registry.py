@@ -213,7 +213,7 @@ class FrameworkRegistry:
         return [_framework(row) for row in rows]
 
     def versions(self, framework_id: str) -> list[dict[str, Any]]:
-        return [dict(row) for row in self.db.query("SELECT version, content_hash, status, path, created_at FROM framework_versions WHERE framework_id = ? ORDER BY created_at", (framework_id,))]
+        return [dict(row) for row in self.db.query("SELECT version, content_hash, status, path, created_at FROM framework_versions WHERE framework_id = ? ORDER BY created_at, rowid", (framework_id,))]
 
     def manifest(self, framework_id: str, version: str | None = None) -> dict[str, Any]:
         framework = self.require(framework_id)
@@ -757,7 +757,9 @@ class FrameworkRegistry:
             "- action у шага кода — только известное действие: " + ", ".join(sorted(KNOWN_ACTIONS)) + ".\n"
             "- У каждого выхода процедуры — гейт, кроме уровня контроля C0. При агентности не выше L3 шагов «агент» быть не должно.\n"
             "  Все ссылки на роли, процедуры, валидаторы, решатели и схемы должны существовать.\n"
-            "- ${имя} — параметр установки; каждый такой параметр описан в parameters.\n\n"
+            "- ${имя} — параметр установки; каждый такой параметр описан в parameters.\n"
+            "- Тексты для человека — по-русски, без внутренних имён: у узла hitl заполни title (что именно утверждает или принимает\n"
+            "  владелец) и question; у шага агента — задание с путями через вводы процедуры ({имя ввода}) и ${параметр}.\n\n"
             "Ответь объектом JSON {\"manifest\": {...}} — только манифест, без пояснений."
         )
         messages: list[dict[str, str]] = [

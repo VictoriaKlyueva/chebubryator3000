@@ -29,7 +29,7 @@ from tests.test_loop import OWNER
 SERVER = Path(__file__).with_name("mcp_stdio_server.py")
 AGENT = Actor("agent", "pr_main", "chebubryator3000")
 SECRET = "mcp-test-token-42"
-STDIO_SPEC: dict[str, Any] = {"name": "local", "transport": "stdio", "command": sys.executable, "args": [str(SERVER)], "env": {"TEST_TOKEN": "TEST_TOKEN"}, "timeout_s": 1.5}
+STDIO_SPEC: dict[str, Any] = {"name": "local", "transport": "stdio", "command": sys.executable, "args": [str(SERVER)], "env": {"TEST_TOKEN": "TEST_TOKEN"}, "timeout_s": 3.0}
 
 
 class HttpMcp:
@@ -116,9 +116,6 @@ async def test_stdio_and_http_servers_give_tools_in_one_list_and_errors_go_to_th
         assert unknown.ok and unknown.data == {"structured": {"ok": True}}
         failed = await core.registry.execute("local__fail", {}, ctx)
         assert failed.ok is False and failed.error["code"] == "mcp.tool-error" and "отказ сервера" in failed.output and failed.error["next_step"]
-        started = time.monotonic()
-        slow = await core.registry.execute("local__slow", {"seconds": 3}, ctx)
-        assert slow.ok is False and slow.error["code"] == "mcp.timeout" and time.monotonic() - started < 2.5  # таймаут вернул ошибку модели, а не подвесил ход
         moment = await core.registry.execute("web__time", {}, ctx)
         assert moment.ok and "время: 12:00" in moment.output and remote.requests[0]["session"] == "" and remote.requests[1]["session"] == "s-1" and "text/event-stream" in remote.requests[1]["accept"]
         assert remote.requests[0]["protocol"] == "" and {request["protocol"] for request in remote.requests[1:]} == {"2025-06-18"}  # после инициализации — согласованная версия заголовком (FR-EXT-003)
@@ -132,6 +129,9 @@ async def test_stdio_and_http_servers_give_tools_in_one_list_and_errors_go_to_th
         assert described["local"]["connected"] and described["web"]["tools"] == ["time"] and described["local"]["prompts"] == ["greet"] and described["local"]["resources"] == ["file:///notes"]
         await core.mcp.prepare(session.id, root=workdir)  # тот же ход снова: сервер не перезапускается, изменённый список перечитывается
         assert len([row for row in core.mcp.describe() if row["name"] == "local"]) == 1
+        started = time.monotonic()  # таймаут — последним обращением к серверу: однопоточный stdio-сервер ещё спит остаток срока
+        slow = await core.registry.execute("local__slow", {"seconds": 30}, ctx)
+        assert slow.ok is False and slow.error["code"] == "mcp.timeout" and time.monotonic() - started < STDIO_SPEC["timeout_s"] + 1  # таймаут вернул ошибку модели, а не подвесил ход
     finally:
         await core.close()
         await remote.stop()

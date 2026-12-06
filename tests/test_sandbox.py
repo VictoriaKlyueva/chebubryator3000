@@ -36,6 +36,7 @@ from chebubryator3000.core.sandbox.runtimes import (
     default_profile,
     sandbox_env,
     seccomp_filter,
+    shell_binary,
     split_marker,
     wrap_command,
 )
@@ -45,7 +46,7 @@ from chebubryator3000.core.tools.base import ToolContext
 from tests.support import async_test
 
 AGENT = Actor("agent", "pr_agent", "Агент")
-HAS_BASH = shutil.which("bash") is not None
+HAS_BASH = shell_binary("bash") is not None  # настоящий bash: на Windows bash.exe из System32 — это WSL без дистрибутива
 needs_bash = pytest.mark.skipif(not HAS_BASH, reason="нужен bash для локального рантайма")
 
 

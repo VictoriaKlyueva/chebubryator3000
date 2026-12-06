@@ -96,7 +96,7 @@ class NotificationService:
             clauses.append("kind = ?")
             params.append(kind)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        return [_notification(r) for r in self.db.query(f"SELECT * FROM notifications{where} ORDER BY created_at DESC LIMIT ?", [*params, limit])]
+        return [_notification(r) for r in self.db.query(f"SELECT * FROM notifications{where} ORDER BY created_at DESC, rowid DESC LIMIT ?", [*params, limit])]
 
     def mark_read(self, ids: list[str] | None = None) -> int:
         if ids:

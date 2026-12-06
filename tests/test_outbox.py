@@ -846,10 +846,10 @@ async def test_example_sdd_openspec_runs_end_to_end(isolated_home, workdir):
         # Jira: эпик создан по ключу изменения, закрыт тем же ключом; Confluence: страница возможности
         assert [issue["fields"]["summary"] for issue in cloud.issues] == ["Изменение «login»"] and cloud.issues[0]["fields"]["issuetype"] == {"name": "Epic"} and cloud.issues[0]["fields"]["status"]["name"] == "Done"
         assert any(label.startswith("chebubryator3000-") for label in cloud.issues[0]["fields"]["labels"]) and [page["title"] for page in cloud.pages] == ["Спеки после изменения «login»"] and "Вход по почте" in cloud.pages[0]["body"]["wiki"]["value"]
-        items = core.outbox.list()
-        assert [(item.action, item.status, item.gate_result["kind"]) for item in items] == [("transition", "sent", "auto"), ("upsert_page", "sent", "auto"), ("comment", "sent", "auto"), ("create_issue", "sent", "auto")]
-        assert items[3].idempotency_key == "change:login" and items[0].payload["issue"] == "T-1" and kinds(core).count("sent") == 4
-        assert items[2].payload == {"issue": "T-1", "body": "Изменение «login» принято человеком"} and [comment["body"] for comment in cloud.comments] == ["Изменение «login» принято человеком"]  # хук фреймворка: принятое изменение — комментарий в эпик Jira через аутбокс
+        items = {item.action: item for item in core.outbox.list()}  # по действию: хук комментария мог обработаться уже после конца экземпляра — тогда он в списке первый
+        assert {name: (item.status, item.gate_result["kind"]) for name, item in items.items()} == {"transition": ("sent", "auto"), "upsert_page": ("sent", "auto"), "comment": ("sent", "auto"), "create_issue": ("sent", "auto")}
+        assert items["create_issue"].idempotency_key == "change:login" and items["transition"].payload["issue"] == "T-1" and kinds(core).count("sent") == 4
+        assert items["comment"].payload == {"issue": "T-1", "body": "Изменение «login» принято человеком"} and [comment["body"] for comment in cloud.comments] == ["Изменение «login» принято человеком"]  # хук фреймворка: принятое изменение — комментарий в эпик Jira через аутбокс
         # задачи из tasks.md — без вызова модели; отметки — после пройденного гейта каждой задачи; спеки слиты архивом
         children = core.tasks.list(hidden=False, parent_id=task.id)
         assert sorted(child.meta["openspec"]["task"] for child in children) == ["1.1", "1.2", "1.3"] and all(child.kind == "openspec.task" and child.status == TaskStatus.DONE for child in children)  # каждый пункт закрыт своим гейтом, в том числе «отмеченный вручную» 1.3
