@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>{{NAME}} — {{TAGLINE}}</title>
+<link rel="icon" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="app" class="app">
+  <header class="top">
+    <h1 class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect x="6" y="6" width="52" height="52" rx="10" fill="none" stroke="currentColor" stroke-width="5"/><path d="M15 14v20a17 17 0 0 0 34 0V14" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="square"/></svg>{{NAME}}</h1>
+    <span class="tag" id="ver"></span>
+    <span class="status" id="status"></span>
+    <button class="btn small ghost" id="pending-btn" hidden></button>
+    <button class="btn small ghost" id="settings-btn">настройки</button>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <div class="shell">
+    <nav class="nav" id="nav" aria-label="Разделы"></nav>
+    <main id="view" class="view" aria-live="polite"></main>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

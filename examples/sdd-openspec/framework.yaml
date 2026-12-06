@@ -1,0 +1,369 @@
+# Spec-driven development на OpenSpec — рабочий порт иллюстративного примера
+# (docs/reasoning/examples/sdd-openspec.framework.yaml) на окончательную схему манифеста и движок процедур v1.0.
+#
+# Что изменилось по сравнению с иллюстрацией:
+#   • проверки OpenSpec — не внешние CLI, а именованные действия ядра (валидаторы типа action): openspec.validate,
+#     openspec.trace, openspec.tasks_complete, openspec.specs_untouched — детерминированные, без модели и без песочницы;
+#   • ввод процедуры — {change} (имя изменения); параметры установки — ${...};
+#   • шаги «модель» с порогами — решатель requirement_quality: сначала shadow (только журнал), полоса неуверенности
+#     ведёт к человеку, когда режим переводят в active;
+#   • архив — действие openspec.archive под блокировкой openspec/specs с откатом (FR-FW-027);
+#   • задачи из tasks.md исполняются в копиях рабочей области (незакоммиченные файлы изменения видны кандидату).
+
+id: sdd-openspec
+name: Spec-driven development на OpenSpec
+version: 1.0.0
+description: >
+  Ведение проекта по спецификациям в формате OpenSpec: предложение → дизайн → дельты спек → задачи → реализация →
+  архив. Всё, что проверяется детерминированно, проверяется кодом; между фазами — чек-листы человека; записи в Jira
+  и Confluence — только через аутбокс.
+allowed_scopes: [project]
+
+# ---- параметры установки (FR-FW-022) -------------------------------------------------------------------------------
+parameters:
+  jira_project:
+    type: string
+    required: true
+    description: Ключ проекта Jira, например SDD.
+  confluence_space:
+    type: string
+    required: true
+    description: Ключ пространства Confluence.
+  reviewer_model:
+    type: alias
+    default: strong
+  engineer_model:
+    type: alias
+    default: standard
+  verify_command:
+    type: string
+    default: pytest -q
+    description: "Команда проверки проекта: тесты, lint, типы."
+  max_parallel_tasks:
+    type: integer
+    default: 2
+    min: 1
+    max: 8
+  archive_retries:
+    type: integer
+    default: 2
+    min: 1
+    max: 5
+
+# ---- агентность и контроль (ADR-0001) -------------------------------------------------------------------------------
+agency:
+  default_level: L4              # в процедурах есть шаги «агент»; путь между ними ведёт код
+  decomposition: template        # задачи берутся из tasks.md, модель их не придумывает
+  subagents: {max_parallel: "${max_parallel_tasks}", max_depth: 0}
+control:
+  level: C3
+  permissions: {sandbox: workspace-write, network: none, approval: ask-risky}
+  budgets:
+    tokens_per_task: 1_500_000
+    money_per_change: 15
+    steps_per_run: 150
+  stop_rules:
+    identical_calls: {nudge: 3, stop: 6}
+    failed_gates: 3
+
+# ---- ресурсы --------------------------------------------------------------------------------------------------------
+resources:
+  skills: [openspec-explore, openspec-propose, openspec-apply-change, code-review]
+  profiles: [engineer, reviewer]
+  connectors: [jira, confluence, github]
+
+# ---- роли (ADR-0008) -----------------------------------------------------------------------------------------------
+roles:
+  author:
+    principal: human
+    may: [request_change]
+  approver:
+    principal: human
+    may: [review_proposal, approve_change]
+  engineer:
+    principal: agent
+    profile: engineer
+    may: [explore, draft, implement]
+    isolation: copy
+  reviewer:
+    principal: agent
+    profile: reviewer
+    may: [review_change]
+    separation_from: [engineer]     # исполнитель ≠ проверяющий (инварианта I-11)
+
+# ---- типы задачи ----------------------------------------------------------------------------------------------------
+task_kinds:
+  openspec.change:
+    title: Изменение по OpenSpec
+    procedure: sdd-change
+    assign: {draft: engineer, review_proposal: approver, approve_change: approver}
+  openspec.task:
+    title: Задача из tasks.md
+    procedure: sdd-task
+    assign: {implement: engineer}
+
+# ---- валидаторы и решатели (ADR-0018, ADR-0021) ---------------------------------------------------------------------
+validators:
+  openspec_strict:
+    type: action
+    action: openspec.validate
+    args: {change: "{change}", strict: true}
+  openspec_lenient:
+    type: action
+    action: openspec.validate
+    args: {change: "{change}", strict: false}
+  openspec_trace:
+    type: action
+    action: openspec.trace
+    args: {change: "{change}"}
+  tasks_complete:
+    type: action
+    action: openspec.tasks_complete
+    args: {change: "{change}"}
+  spec_files_untouched:
+    type: action
+    action: openspec.specs_untouched
+  project_checks:
+    type: command
+    run: "${verify_command}"
+    ok_exit: 0
+    timeout: 600
+  checklist_proposal:
+    type: checklist
+    items:
+      - {text: "Затронутые возможности перечислены в ## What Changes", required: true}
+      - {text: "У каждого требования есть сценарий WHEN/THEN", required: true}
+      - {text: "Дизайн объясняет, почему не выбрано более простое решение", required: false}
+  checklist_change:
+    type: checklist
+    items:
+      - {text: "Дифф соответствует утверждённому предложению", required: true}
+      - {text: "Замечания ревьюера учтены или отклонены с причиной", required: true}
+
+deciders:
+  requirement_quality:            # низкоагентная проверка (L1): числа — от модели, решение — в коде
+    backend: model
+    alias: "${reviewer_model}"
+    question: "Оцени требования изменения: проверяемы ли, однозначны ли, ограничены ли по масштабу."
+    output_schema: requirement_quality
+    thresholds:
+      pass: "min(verifiable, testable) >= 0.9"
+      fail: "verifiable <= 0.4"
+      review: otherwise            # полоса неуверенности → человеку
+    mode: shadow                   # сначала только журнал; active — после сравнения на ledger
+    on_failure: block
+
+schemas:
+  requirement_quality:
+    type: object
+    properties:
+      verifiable: {type: number}
+      unambiguous: {type: number}
+      testable: {type: number}
+      scoped: {type: number}
+      comment: {type: string}
+    required: [verifiable, unambiguous, testable, scoped]
+    additionalProperties: false
+
+# ---- процедуры (ADR-0006) ------------------------------------------------------------------------------------------
+procedures:
+  sdd-change:
+    inputs: [change]
+    nodes:
+      explore:
+        kind: step
+        executor: agent
+        role: engineer
+        skill: openspec-explore
+        prompt: "Изучи проект и тему «{change}»: какие модули, файлы и требования затронуты. Цель: {goal}"
+      draft:
+        kind: step
+        executor: agent
+        role: engineer
+        skill: openspec-propose
+        prompt: "Составь изменение OpenSpec «{change}» в openspec/changes/{change}/: proposal.md, design.md, specs/**/spec.md с дельтами, tasks.md. Цель: {goal}"
+      validate:
+        kind: gate
+        validator: openspec_strict
+        retry_to: draft
+        retry: 2
+      specs_untouched:
+        kind: gate
+        validator: spec_files_untouched
+        retry_to: draft
+        retry: 1
+      coverage:
+        kind: gate
+        validator: openspec_trace
+        retry_to: draft
+        retry: 2
+      quality:
+        kind: gate
+        validator: openspec_lenient
+        decider: requirement_quality
+        band_to: review_proposal
+        retry_to: draft
+        retry: 1
+      review_proposal:
+        kind: hitl
+        request: checklist
+        checklist: checklist_proposal
+        role: approver
+        title: "Ревью предложения «{change}»"
+        artifacts: ["openspec/changes/{change}/proposal.md", "openspec/changes/{change}/design.md"]
+      plan_tasks:
+        kind: step
+        executor: code
+        action: openspec.parse_tasks
+        change: "{change}"
+        deterministic: true
+      create_epic:
+        kind: step
+        executor: code
+        action: jira.create_issue
+        uses: connector.jira
+        via: outbox
+        gate: auto            # добавление в отдельный проект — детерминированный гейт, одобрен вместе с фреймворком
+        key: "change:{change}"  # одно изменение — один эпик: повтор процедуры не создаёт дубль
+        issue_type: Epic
+        project: "${jira_project}"
+        title: "Изменение «{change}»"
+        deterministic: true
+      implement:
+        kind: fanout
+        over: "sorted(plan_tasks.tasks)"
+        task_of: "plan_tasks.tasks"   # каждый пункт — настоящая задача ядра: закрывается своим терминальным гейтом (I-03)
+        parallel: "${max_parallel_tasks}"
+        isolation: copy
+        procedure: sdd-task
+        as: item
+      join_tasks:
+        kind: join
+        policy: all
+      sync_ticks:
+        kind: step
+        executor: code
+        action: openspec.parse_tasks   # пересинхронизация: задачи, закрытые своим гейтом, отмечаются в tasks.md (FR-TASK-014)
+        change: "{change}"
+        deterministic: true
+      all_done:
+        kind: gate
+        validator: tasks_complete
+        retry_to: implement
+        retry: 1
+      project_checks:
+        kind: gate
+        validator: project_checks
+        retry_to: implement
+        retry: 1
+      review_change:
+        kind: step
+        executor: agent
+        role: reviewer
+        skill: code-review
+        prompt: "Проверь изменение «{change}»: дифф относительно HEAD и результаты проверок; вынеси замечания."
+      approve_change:
+        kind: hitl
+        request: checklist
+        checklist: checklist_change
+        role: approver
+        title: "Приёмка изменения «{change}»"
+        artifacts: ["openspec/changes/{change}/proposal.md"]
+      archive:
+        kind: step
+        executor: code
+        action: openspec.archive
+        change: "{change}"
+        deterministic: true
+        lock: ["openspec/specs"]
+        rollback_on_error: true
+      publish:
+        kind: step
+        executor: code
+        action: confluence.upsert_page
+        uses: connector.confluence
+        via: outbox
+        gate: auto            # публикация идёт после принятия изменения человеком (правило «require: human» ниже)
+        space: "${confluence_space}"
+        title: "Спеки после изменения «{change}»"
+        body: |
+          h1. Изменение «{change}»
+
+          Цель: {goal}
+
+          Основные спеки обновлены шагом archive; журнал изменения — в репозитории.
+        deterministic: true
+      close_epic:
+        kind: step
+        executor: code
+        action: jira.transition
+        uses: connector.jira
+        via: outbox
+        gate: auto
+        key: "change:{change}:close"
+        issue: "{create_epic.key}"   # эпик, созданный шагом create_epic: ключ из подтверждения Jira
+        to: Done
+        deterministic: true
+    edges:
+      - {from: explore, to: draft}
+      - {from: draft, to: validate}
+      - {from: validate, to: specs_untouched, when: passed}
+      - {from: specs_untouched, to: coverage, when: passed}
+      - {from: coverage, to: quality, when: passed}
+      - {from: quality, to: review_proposal, when: passed}
+      - {from: quality, to: review_proposal, when: review}     # полоса неуверенности — человеку
+      - {from: review_proposal, to: plan_tasks, when: approved}
+      - {from: review_proposal, to: draft, when: rejected}
+      - {from: plan_tasks, to: create_epic}
+      - {from: create_epic, to: implement}
+      - {from: implement, to: join_tasks}
+      - {from: join_tasks, to: sync_ticks}
+      - {from: sync_ticks, to: all_done}
+      - {from: all_done, to: project_checks, when: passed}
+      - {from: project_checks, to: review_change, when: passed}
+      - {from: review_change, to: approve_change}
+      - {from: approve_change, to: archive, when: approved}
+      - {from: approve_change, to: implement, when: rejected}
+      - {from: archive, to: publish}
+      - {from: publish, to: close_epic}
+
+  sdd-task:
+    inputs: [item, change]
+    nodes:
+      implement:
+        kind: step
+        executor: agent
+        role: engineer
+        skill: openspec-apply-change
+        alias: "${engineer_model}"
+        prompt: "Реализуй пункт {item} из openspec/changes/{change}/tasks.md и связанное с ним требование; следуй design.md."
+      tests:
+        kind: gate
+        validator: project_checks
+        retry_to: implement
+        retry: 2
+    edges:
+      - {from: implement, to: tests}
+
+# ---- хуки (FR-FW-020) ----------------------------------------------------------------------------------------------
+# События журнала → действия. task.awaiting_human — процедура ждёт человека; gate.failed — гейт не пройден
+# (after: 2 — не раньше второго случая подряд, отчёт гейта в тексте); node.approve_change.approved — человек принял
+# изменение, в эпик Jira уходит комментарий (через аутбокс, ключ эпика — выход шага create_epic).
+hooks:
+  - {"on": task.awaiting_human, notify: [web]}
+  - {"on": gate.failed, after: 2, notify: [web], include: [report], text: "Гейт «{node}» не пройден в задаче «{task}»: {report}"}
+  - {"on": node.approve_change.approved, outbox: {connector: jira, action: comment, args: {issue: "{steps.create_epic.key}"}, text: "Изменение «{change}» принято человеком"}}
+
+# ---- правила (ADR-0007) --------------------------------------------------------------------------------------------
+rules:
+  - kind: instruction
+    scope: task_kind
+    for: [openspec.change, openspec.task]
+    text: "Основные спеки openspec/specs/ меняются только шагом archive; требования пишутся в формате дельт OpenSpec (SHALL, WHEN/THEN); задача в tasks.md ссылается на требование как «→ Имя требования»."
+  - {kind: permission, effect: deny, tools: [shell], match: ["openspec archive*", "git push*"], except_steps: [archive]}
+  - {kind: permission, effect: deny, paths: ["openspec/changes/archive/**"], mode: write}
+  - {kind: gate, at: archive, require: human, passed_before: approve_change}
+  - {kind: gate, at: publish, require: outbox}
+  - {kind: gate, at: publish, require: human, passed_before: approve_change}
+  - {kind: permission, effect: deny, tools: ["github.merge_pr"], title: "Агент не сливает pull request сам"}
+  - {kind: limit, scope: project, money_per_day: 30}

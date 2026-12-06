@@ -1,0 +1,26 @@
+# Автотесты на обеих обязательных ОС (NFR-001, FR-UI-012) и в CI — проверка зависимостей и исходников (FR-LLM-007),
+# таблица правил с обходами (FR-ROLE-015). Добавлено вместе с кодом 1.0.0; на GitHub Actions ещё не запускалось.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }} на ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.12", "3.13"]
+    env:
+      PYTHONUTF8: "1"  # одна кодировка потоков и файлов на обеих ОС
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest tests/ -q -p no:cacheprovider

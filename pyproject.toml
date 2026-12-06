@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chebubryator3000"
+version = "1.0.0"
+description = "«chebubryator3000» — персональный ИИ-ассистент и универсальный агентский харнесс (Python, без агентных фреймворков)"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Владелец проекта «chebubryator3000»" }]
+# Инфраструктурные зависимости — только те, что разрешены ADR-0014 / NFR-002.
+# Агентные фреймворки и SDK запрещены; проверка — tests/test_architecture.py.
+dependencies = [
+    "PyYAML>=6.0",
+    "jsonschema>=4.20",
+    "aiohttp>=3.9",
+]
+
+[project.optional-dependencies]
+# Шлюз: LiteLLM Proxy — отдельный процесс (ADR-0012).
+gateway = ["litellm[proxy]>=1.40"]
+# Трассировка: ядро умеет экспортировать OTLP/JSON само; SDK — опция.
+otel = [
+    "opentelemetry-sdk>=1.20",
+    "opentelemetry-exporter-otlp>=1.20",
+]
+# Ускорение векторного поиска (без него — чистый Python, пригодно для личного масштаба).
+vector = ["numpy>=1.26"]
+# Точная настройка хранилища под модель не нужна; tiktoken даёт точный подсчёт токенов.
+tokens = ["tiktoken>=0.7"]
+# Шифрование хранилища секретов (AES-GCM); без него — JSON с правами «только владельцу».
+secrets = ["cryptography>=42"]
+# Карта репозитория (FR-CORE-024): символы кода через tree-sitter; без грамматики язык просто пропускается.
+map = [
+    "tree-sitter>=0.21",
+    "tree-sitter-python>=0.21",
+    "tree-sitter-go>=0.21",
+    "tree-sitter-cpp>=0.21",
+    "tree-sitter-c-sharp>=0.21",
+]
+dev = [
+    "pytest>=8.0",
+    "mypy>=1.10",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+chebubryator3000 = "chebubryator3000.cli.main:main"
+
+[tool.setuptools.packages.find]
+include = ["chebubryator3000*"]
+
+[tool.setuptools.package-data]
+"chebubryator3000.core.frameworks" = ["*.json"]
+# Интерфейс без сборки фронтенда: статические файлы входят в пакет (NFR-014).
+"chebubryator3000.web" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/*.png", "static/*.ico", "static/views/*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = false
+check_untyped_defs = true

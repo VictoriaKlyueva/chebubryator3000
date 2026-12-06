@@ -1,0 +1,1772 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chebubryator3000.dev/schemas/framework.schema.json",
+  "title": "Манифест фреймворка «chebubryator3000»",
+  "description": "Декларативный версионируемый бандл (ADR-0005). Любая грань может быть пуста: пустой фреймворк — классический харнесс.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "description": "Идентификатор: строчные латиница, цифры и дефисы"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$",
+      "description": "Семантическая версия"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "allowed_scopes": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "system",
+          "project",
+          "session"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Область действия — параметр установки (FR-FW-004)"
+    },
+    "extends": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "description": "Наследование и переопределение частей другого фреймворка (FR-FW-010)"
+    },
+    "parameters": {
+      "type": "object",
+      "description": "Параметры установки со схемой и значениями по умолчанию (FR-FW-022); в значениях — ${имя}",
+      "additionalProperties": {
+        "$ref": "#/$defs/parameter"
+      }
+    },
+    "schemas": {
+      "type": "object",
+      "description": "Именованные JSON Schema для типизированных выходов шагов «модель» и решателей",
+      "additionalProperties": {
+        "$ref": "#/$defs/jsonSchema"
+      }
+    },
+    "agency": {
+      "$ref": "#/$defs/agency"
+    },
+    "control": {
+      "$ref": "#/$defs/control"
+    },
+    "resources": {
+      "$ref": "#/$defs/resources"
+    },
+    "roles": {
+      "type": "object",
+      "description": "Роли фреймворка (ADR-0008)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/role"
+      }
+    },
+    "task_kinds": {
+      "type": "object",
+      "description": "Типы задач и их процедуры",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_.-]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/taskKind"
+      }
+    },
+    "validators": {
+      "type": "object",
+      "description": "Детерминированные проверки и чек-листы (FR-FW-017)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/validator"
+      }
+    },
+    "deciders": {
+      "type": "object",
+      "description": "Решатели-модели с типизированным выходом и порогами в коде (FR-FW-018, ADR-0021)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/decider"
+      }
+    },
+    "procedures": {
+      "type": "object",
+      "description": "Процедуры — ориентированные графы (ADR-0006)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_.-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/procedure"
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/hook"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "jsonSchema": {
+      "type": "object"
+    },
+    "level": {
+      "enum": [
+        "L0",
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ]
+    },
+    "controlLevel": {
+      "enum": [
+        "C0",
+        "C1",
+        "C2",
+        "C3"
+      ]
+    },
+    "isolation": {
+      "enum": [
+        "shared",
+        "worktree",
+        "copy",
+        "branch"
+      ]
+    },
+    "roleRef": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "expression": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Безопасное выражение над типизированными выходами шагов"
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "alias"
+          ]
+        },
+        "default": {},
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "agency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_level": {
+          "$ref": "#/$defs/level"
+        },
+        "decomposition": {
+          "enum": [
+            "none",
+            "template",
+            "model",
+            "human"
+          ]
+        },
+        "max_depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Глубина декомпозиции задач; может быть параметром ${имя}"
+        },
+        "subagents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_parallel": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                  "description": "параметр установки"
+                }
+              ],
+              "description": "Сколько субагентов одновременно; может быть параметром ${имя}"
+            },
+            "max_depth": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                  "description": "параметр установки"
+                }
+              ],
+              "description": "Глубина вложенности субагентов; может быть параметром ${имя}"
+            },
+            "isolation": {
+              "$ref": "#/$defs/isolation"
+            }
+          }
+        },
+        "decisions": {
+          "type": "object",
+          "description": "Точечные решения D1–D6: code | model | human. Контрольные точки D7–D9 фреймворком не отдаются",
+          "propertyNames": {
+            "pattern": "^D[1-6]$"
+          },
+          "additionalProperties": {
+            "enum": [
+              "code",
+              "model",
+              "human"
+            ]
+          }
+        },
+        "eval": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Отчёт eval, в котором передача точек этой версии модели не подтвердила падения качества (FR-FW-013); без него точки фреймворка модели не отдаются"
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/controlLevel"
+        },
+        "permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": [
+                "plan",
+                "default",
+                "auto",
+                "automaton"
+              ]
+            },
+            "confirm_above": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "never"
+              ]
+            },
+            "sandbox": {
+              "enum": [
+                "read-only",
+                "workspace-write",
+                "full"
+              ]
+            },
+            "network": {
+              "enum": [
+                "none",
+                "allowlist"
+              ]
+            },
+            "approval": {
+              "enum": [
+                "ask-risky",
+                "never"
+              ]
+            }
+          }
+        },
+        "budgets": {
+          "$ref": "#/$defs/budgets"
+        },
+        "stop_rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "identical_calls": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "nudge": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "stop": {
+                  "type": "integer",
+                  "minimum": 2
+                }
+              }
+            },
+            "failed_gates": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "gate_returns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "cascade": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Дешёвый алиас, с которого начинается шаг (FR-FLOW-013)"
+            },
+            "to": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Сильный алиас для эскалации"
+            },
+            "after_failures": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "После стольких неудач шаг уходит на сильный алиас (по умолчанию 1)"
+            }
+          },
+          "description": "Каскад моделей: шаг начинается с дешёвого алиаса, при неудаче — одна эскалация на сильный"
+        },
+        "completion": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "decider": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Решатель-оценщик из «deciders» (шаблон вопроса); без него — встроенная схема"
+            },
+            "max_returns": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5,
+              "description": "Сколько раз ход возвращается на доработку (по умолчанию 1)"
+            },
+            "selective": {
+              "enum": [
+                "all",
+                "risk"
+              ],
+              "description": "risk — оценщик вызывается только для шагов с рискованными или неудачными действиями (FR-FLOW-016)"
+            }
+          },
+          "description": "Оценщик завершения для шагов «агент» с completion: true (FR-FLOW-014)"
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens_per_task": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Потолок бюджета; может быть параметром ${имя}"
+        },
+        "money_per_task": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Потолок бюджета; может быть параметром ${имя}"
+        },
+        "money_per_change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Потолок бюджета; может быть параметром ${имя}"
+        },
+        "money_per_day": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Потолок бюджета; может быть параметром ${имя}"
+        },
+        "steps_per_run": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Максимум шагов хода; может быть параметром ${имя}"
+        },
+        "max_parallel_tasks": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Максимум параллельных задач; может быть параметром ${имя}"
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "uniqueItems": true,
+          "description": "Навыки бандла (папки SKILL.md) или имена уже установленных"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "uniqueItems": true,
+          "description": "Профили агентов бандла (FR-EXT-009)"
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Подмножество инструментов: allow — только эти; deny — кроме этих",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "deny": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          }
+        },
+        "connectors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "uniqueItems": true
+        },
+        "mcp": {
+          "type": "array",
+          "description": "MCP-серверы, которые подключает фреймворк (FR-EXT-002)",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "transport": {
+                "enum": [
+                  "stdio",
+                  "http"
+                ]
+              },
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "url": {
+                "type": "string"
+              },
+              "env": {
+                "type": "object",
+                "description": "Имена переменных окружения — значения берёт шлюз/система, не манифест",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "trust": {
+                "enum": [
+                  "untrusted",
+                  "trusted"
+                ]
+              }
+            }
+          }
+        },
+        "blueprints": {
+          "type": "object",
+          "description": "Готовность окружения (FR-CORE-023, ADR-0022)",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "initialize"
+            ],
+            "properties": {
+              "initialize": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "maintenance": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "verify": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "knowledge": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "principal": {
+          "enum": [
+            "human",
+            "agent",
+            "any"
+          ]
+        },
+        "may": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "task_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cardinality": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "isolation": {
+          "$ref": "#/$defs/isolation"
+        },
+        "profile": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "separation_from": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/roleRef"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "taskKind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "procedure": {
+          "type": "string",
+          "description": "Имя процедуры; «free» или отсутствие — свободный агент (FR-FLOW-009)"
+        },
+        "agency": {
+          "$ref": "#/$defs/level"
+        },
+        "control": {
+          "$ref": "#/$defs/controlLevel"
+        },
+        "decomposition": {
+          "enum": [
+            "none",
+            "template",
+            "model",
+            "human"
+          ]
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "assign": {
+          "type": "object",
+          "description": "Шаг → роль (FR-FLOW-007)",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/roleRef"
+          }
+        }
+      }
+    },
+    "validator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "command",
+            "lint",
+            "file_exists",
+            "schema",
+            "regex",
+            "checklist",
+            "exists",
+            "action"
+          ]
+        },
+        "run": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "command: команда в песочнице"
+        },
+        "ok_exit": {
+          "type": "integer"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Таймаут команды в секундах; может быть параметром ${имя}"
+        },
+        "report": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "description": "command: разбор вывода как JSON в отчёт гейта"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "path": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "forbidden": {
+          "type": "boolean"
+        },
+        "schema": {
+          "$ref": "#/$defs/jsonSchema"
+        },
+        "schema_file": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "required": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "ok_when": {
+          "$ref": "#/$defs/expression",
+          "description": "command с report: json — выражение над разобранным отчётом: пройдено, если истинно"
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "action: именованное действие ядра как проверка; выход — отчёт гейта"
+        },
+        "args": {
+          "type": "object",
+          "description": "action: аргументы действия; значения-строки могут ссылаться на вводы процедуры как {имя}"
+        }
+      }
+    },
+    "decider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "output_schema"
+      ],
+      "properties": {
+        "backend": {
+          "const": "model"
+        },
+        "alias": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Что оценить; данные шага подставляются как контекст"
+        },
+        "output_schema": {
+          "description": "Именованная схема из «schemas» либо JSON Schema",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            {
+              "$ref": "#/$defs/jsonSchema"
+            }
+          ]
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pass"
+          ],
+          "description": "Пороги — выражения над выходом модели; «review» = полоса неуверенности → человеку (FR-FW-028)",
+          "properties": {
+            "pass": {
+              "$ref": "#/$defs/expression"
+            },
+            "fail": {
+              "$ref": "#/$defs/expression"
+            },
+            "review": {
+              "$ref": "#/$defs/expression"
+            }
+          }
+        },
+        "mode": {
+          "enum": [
+            "shadow",
+            "active"
+          ]
+        },
+        "on_failure": {
+          "enum": [
+            "block",
+            "open"
+          ]
+        }
+      }
+    },
+    "procedure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nodes"
+      ],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "start": {
+          "type": "string",
+          "description": "Начальный узел; по умолчанию — первый в порядке записи"
+        },
+        "nodes": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "when": {
+          "description": "Условие: passed | failed | approved | rejected | review | <выражение>. Без условия — переход по умолчанию",
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "answered",
+                "approved",
+                "done",
+                "fail",
+                "failed",
+                "pass",
+                "passed",
+                "rejected",
+                "review",
+                "timeout"
+              ]
+            },
+            {
+              "$ref": "#/$defs/expression"
+            }
+          ]
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "Лимит проходов по ребру"
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "step",
+            "gate",
+            "decision",
+            "fanout",
+            "join",
+            "hitl"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "executor": {
+          "enum": [
+            "code",
+            "model",
+            "agent",
+            "human"
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/roleRef"
+        },
+        "approvals": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Число разных людей, чьё одобрение нужно узлу hitl (по умолчанию 1; FR-TEAM-006). Может быть параметром ${имя}"
+        },
+        "skill": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "profile": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "alias": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Именованное действие кода (реестр code actions)"
+        },
+        "run": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Команда шага «код» — в песочнице"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Задание шагу «модель» или «агент»"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "description": "Имена выходов шага (для выражений рёбер)"
+        },
+        "output_schema": {
+          "description": "Типизированный выход шага «модель»: именованная схема либо JSON Schema",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            {
+              "$ref": "#/$defs/jsonSchema"
+            }
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 12,
+          "description": "decision: варианты ответа модели = следующие узлы"
+        },
+        "context": {
+          "enum": [
+            "minimal",
+            "task",
+            "full"
+          ],
+          "description": "Сколько контекста получает исполнитель шага"
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "max_steps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Лимит шагов агентного шага; может быть параметром ${имя}"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "validator": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "decider": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "gate: решатель-модель вместо детерминированного валидатора"
+        },
+        "retry_to": {
+          "type": "string"
+        },
+        "retry": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Лимит проходов по ребру; может быть параметром ${имя}"
+        },
+        "band_to": {
+          "type": "string",
+          "description": "Куда идти из полосы неуверенности"
+        },
+        "terminal": {
+          "type": "boolean",
+          "description": "Терминальный гейт типа задачи"
+        },
+        "over": {
+          "$ref": "#/$defs/expression",
+          "description": "fanout: список в контексте"
+        },
+        "as": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "fanout: имя переменной для элемента в подпроцедуре"
+        },
+        "parallel": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "fanout: число параллельных исполнений; может быть параметром ${имя}"
+        },
+        "isolation": {
+          "enum": [
+            "context",
+            "copy",
+            "branch",
+            "worktree"
+          ],
+          "description": "fanout: изоляция исполнений — свой контекст, копия рабочей области или ветка/worktree"
+        },
+        "procedure": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "fanout: подпроцедура для каждого элемента"
+        },
+        "max_items": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "fanout: не больше элементов; может быть параметром ${имя}"
+        },
+        "policy": {
+          "enum": [
+            "all",
+            "first",
+            "best",
+            "vote"
+          ],
+          "description": "join: все | первый прошедший | лучший по оценке | голосование"
+        },
+        "min_ok": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "join: сколько результатов достаточно"
+        },
+        "request": {
+          "enum": [
+            "approval",
+            "checklist",
+            "review",
+            "question"
+          ]
+        },
+        "checklist": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Ожидание в секундах; может быть параметром ${имя}"
+        },
+        "uses": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "connector.<имя>: внешняя система шага"
+        },
+        "via": {
+          "enum": [
+            "outbox"
+          ],
+          "description": "Только через аутбокс (FR-TEAM-009)"
+        },
+        "gate": {
+          "enum": [
+            "policy",
+            "auto",
+            "human"
+          ],
+          "description": "Гейт аутбокса для шага записи в коннектор: policy — по правилам политики (по умолчанию), auto — без вопроса, если политика не запретила, human — всегда одобрение человека (ADR-0023)"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Ключ идемпотентности шага аутбокса (может содержать {ввод} процедуры): тот же ключ — то же предложение, повтор не создаёт дубль"
+        },
+        "task_of": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "fanout: выражение-отображение «элемент → задача ядра» (например plan_tasks.tasks); элемент исполняется своей процедурой как настоящая задача и закрывается своим терминальным гейтом"
+        },
+        "lock": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Пути под блокировкой на время шага (FR-FW-027)"
+        },
+        "rollback_on_error": {
+          "type": "boolean"
+        },
+        "deterministic": {
+          "type": "boolean"
+        },
+        "space": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "to": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "link_pr": {
+          "type": "boolean"
+        },
+        "twice": {
+          "type": "boolean",
+          "description": "Нестабильная проверка: гейт засчитывается, только если пройден дважды подряд (FR-FLOW-012)"
+        },
+        "candidates": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "N кандидатов по одной ветке в изолированных контекстах; объединение отбирает прошедших верификатор (FR-FLOW-011). Может быть параметром ${имя}"
+        },
+        "completion": {
+          "type": "boolean",
+          "description": "Оценщик завершения после агентного шага: «достигнуто / ещё нет / невозможно» по доказательствам (FR-FLOW-014)"
+        },
+        "report": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "description": "Шаг «код» с командой: разобрать вывод как JSON в поле report выхода (типизированный выход шага)"
+        }
+      }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "on"
+      ],
+      "properties": {
+        "on": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.]*$",
+          "maxLength": 64
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "description": "параметр установки"
+            }
+          ],
+          "description": "Срабатывать не раньше N-го подряд случая; может быть параметром ${имя}"
+        },
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Каналы уведомления: web, cli, telegram"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Текст уведомления или действия; {поле} подставляется из контекста события (task, node, report, входы процедуры)"
+        },
+        "outbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "connector",
+            "action"
+          ],
+          "properties": {
+            "connector": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "args": {
+              "type": "object",
+              "description": "Аргументы действия коннектора; значения с подстановкой {поле} из контекста события"
+            }
+          }
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Команда хука — только в песочнице"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "maxItems": 32,
+          "description": "Команда списком аргументов — собирается под профиль shell хоста, исполняется только в песочнице"
+        },
+        "create_task": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "goal": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "child": {
+              "type": "boolean",
+              "description": "Создавать подзадачей текущей задачи (по умолчанию — да)"
+            }
+          }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "instruction",
+            "permission",
+            "gate",
+            "limit",
+            "decision"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "scope": {
+          "enum": [
+            "system",
+            "project",
+            "session",
+            "task_kind",
+            "step"
+          ]
+        },
+        "for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "instruction: типы задач; permission: шаги, к которым правило относится"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "effect": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        "ceiling": {
+          "type": "boolean",
+          "description": "Правило-потолок: нижние области только ужесточают (I-09)"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "match": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Образцы аргументов (префикс команды, glob аргумента)"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "except_steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "string"
+        },
+        "require": {
+          "enum": [
+            "human",
+            "outbox"
+          ]
+        },
+        "passed_before": {
+          "type": "string"
+        },
+        "point": {
+          "enum": [
+            "D1",
+            "D2",
+            "D3",
+            "D4",
+            "D5",
+            "D6"
+          ]
+        },
+        "decider": {
+          "enum": [
+            "code",
+            "model",
+            "human"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "instruction"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": true,
+              "title": true,
+              "scope": true,
+              "for": true,
+              "text": true
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "permission"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "effect"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": true,
+              "title": true,
+              "effect": true,
+              "ceiling": true,
+              "tools": true,
+              "match": true,
+              "paths": true,
+              "mode": true,
+              "except_steps": true
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "gate"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "at",
+              "require"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": true,
+              "title": true,
+              "at": true,
+              "require": true,
+              "passed_before": true
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "decision"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "point",
+              "decider"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": true,
+              "title": true,
+              "point": true,
+              "decider": true
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "limit"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": true,
+              "title": true,
+              "scope": true,
+              "tokens_per_task": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              },
+              "money_per_task": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              },
+              "money_per_change": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              },
+              "money_per_day": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              },
+              "tokens_per_day": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              },
+              "steps_per_run": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                    "description": "параметр установки"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
