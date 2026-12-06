@@ -169,6 +169,8 @@ def from_events(events: list[Event]) -> list[Item]:
     if tomb and tomb.get("summary"):
         items.append(Item(SUMMARY, str(tomb["summary"]), source="compaction", trusted=False, seq=tomb.get("seq"), time=0.0, meta={"stats": tomb.get("stats", {})}))
     pending_calls: set[str] = set()
+    deferred: list[Item] = []  # заметки между сообщением с вызовами и результатами: модель увидит их после результатов
+    pending_run: str | None = None
     previous: Event | None = None
     for event in events:
         if event.seq <= until:
@@ -189,11 +191,23 @@ def from_events(events: list[Event]) -> list[Item]:
             else:
                 items.append(item)
             pending_calls.update(str(call.get("id")) for call in item.tool_calls)
+            pending_run = event.run_id
         elif item.kind == TOOL and item.tool_call_id and item.tool_call_id not in pending_calls:
             continue  # результат без родительского вызова (после ручной правки журнала) — не восстанавливается
+        elif pending_calls and item.kind != TOOL and event.run_id == pending_run:
+            # Между вызовом и его результатом (одобрение человека, ответ на вопрос) модель не должна видеть постороннего
+            # сообщения: иначе результат идёт «висячим» и модель его не читает — перезванивает инструмент вслепую.
+            deferred.append(item)
+            continue
         else:
             items.append(item)
+            if item.kind == TOOL and item.tool_call_id:
+                pending_calls.discard(item.tool_call_id)
+                if not pending_calls and deferred:
+                    items.extend(deferred)
+                    deferred = []
         previous = event
+    items.extend(deferred)
     _close_dangling(items)
     return items
 

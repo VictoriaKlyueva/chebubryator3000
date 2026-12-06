@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 import shutil
 import struct
@@ -167,6 +168,10 @@ class Runtime:
     def to_host(self, marker: str) -> str:
         """Каталог после команды — в путь хоста (FR-CORE-019); рантаймы с другой файловой системой переводят его."""
         return marker
+
+    def clean_stderr(self, text: str) -> str:
+        """Вывод ошибок после запуска: рантайм убирает из него собственные сообщения запуска."""
+        return text
 
     def release(self) -> None:
         """После запуска процесса: закрыть то, что было нужно только для старта."""
@@ -437,10 +442,11 @@ class BubblewrapRuntime(Runtime):
             return False, f"bwrap недоступен: {err.decode(errors='replace').strip()[:200]}"
         return True, out.decode(errors="replace").strip()[:60]
 
-    def command(self, spec: ExecSpec, *, seccomp_fd: int, resolve: bool = True) -> list[str]:
+    def command(self, spec: ExecSpec, *, seccomp_fd: int, resolve: bool = True, in_distro: bool = False) -> list[str]:
         """Аргументы ``bwrap``; ``seccomp_fd`` — дескриптор с фильтром: у процесса — унаследованный файл, в WSL его
         открывает оболочка дистрибутива. ``resolve=False`` — пути уже в файловой системе дистрибутива WSL: приводить
-        их к хосту нельзя (хост увидел бы диск ``C:``) и писать через обратный слэш тоже нельзя."""
+        их к хосту нельзя (хост увидел бы диск ``C:``) и писать через обратный слэш тоже нельзя. ``in_distro`` — запуск
+        идёт в дистрибутиве WSL: ``prlimit`` есть в нём, а не на хосте Windows, поэтому лимиты ставятся."""
         workspace = str((spec.workspace or Path.cwd()).resolve()) if resolve else spec.workspace.as_posix()
         writable = spec.isolation != "read-only"
         cwd = workspace if spec.cwd is None else str(spec.cwd.resolve()) if resolve else spec.cwd.as_posix()
@@ -464,13 +470,13 @@ class BubblewrapRuntime(Runtime):
         ]
         argv += ["--bind", workspace, workspace] if writable else ["--ro-bind", workspace, workspace]
         argv += ["--seccomp", str(seccomp_fd), "--chdir", cwd]
-        limits = ["prlimit", f"--as={memory}", f"--nproc={spec.pids_limit}"] if shutil.which("prlimit") else []
+        limits = ["prlimit", f"--as={memory}", f"--nproc={spec.pids_limit}"] if in_distro or shutil.which("prlimit") else []
         profile = spec.profile if spec.profile in PROFILES else "bash"
         shell = [profile, "-c"] if profile != "pwsh" else ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         tail = [*shell, wrap_command(spec.command, profile, marker=not spec.tty)]
         if spec.tty:
             tail = ["script", "-qefc", shlex.join(tail), "/dev/null"]
-        argv += ["--", "env", "-i", *(_flatten(sandbox_env(spec.env, local=False))), *limits, *tail]
+        argv += ["--", "env", "-i", *(_flatten(sandbox_env(spec.env, local=False))), *(_flatten(spec.secrets or {})), *limits, *tail]  # секреты — только фазе настройки (FR-SBX-004)
         return argv
 
     def terminal(self) -> bool:
@@ -565,6 +571,7 @@ class WslRuntime(Runtime):
             ExecSpec(spec.command, spec.profile, Path(workspace), Path(cwd), "workspace-write" if spec.isolation != "read-only" else "read-only", spec.network, spec.env, spec.cpus, spec.memory, spec.pids_limit, spec.name, spec.run_id, spec.secrets, spec.tty),
             seccomp_fd=9,
             resolve=False,
+            in_distro=True,
         )
         script = f"exec 9< {shell_quote(self.to_wsl(Path(self._filters[-1].name)), 'bash')} && exec " + " ".join(shell_quote(part, "bash") for part in inner)
         # --exec: без оболочки дистрибутива — иначе та раскрывает $? и $HOME в тексте команды до песочницы
@@ -574,7 +581,13 @@ class WslRuntime(Runtime):
         workspace = (spec.workspace or Path.cwd()).resolve()
         wsl_ws = self.to_wsl(workspace)
         wsl_cwd = self.to_wsl(spec.cwd.resolve() if spec.cwd is not None else workspace)
-        return self._launch(wsl_ws, wsl_cwd, spec), None, {}
+        return self._launch(wsl_ws, wsl_cwd, spec), None, {**os.environ, "WSL_UTF8": "1"}  # вывод wsl.exe — в UTF-8, а не в кодировке консоли
+
+    _NOISE = re.compile(r"^[ \t]*wsl\s*:[^\n]*localhost[^\n]*(?:NAT|прокси|proxy)[^\n]*\n?", re.I | re.M)
+
+    def clean_stderr(self, text: str) -> str:
+        """wsl.exe печатает предупреждение о прокси-сервере хоста перед каждой командой — иначе агент читает его как вывод."""
+        return self._NOISE.sub("", text).lstrip("\r\n")
 
     def release(self) -> None:
         return  # файл фильтра нужен bwrap уже после запуска wsl.exe — закрывается следующими запусками или при завершении

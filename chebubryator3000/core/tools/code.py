@@ -4,7 +4,8 @@
 ячеек этого хода в ней видны. Состояние — файл в рабочей области (``.chebubryator3000/repl/<ход>/state.pkl``): пролог ячейки
 поднимает его, эпилог сохраняет всё, что поддаётся сериализации; каталог хода убирается в конце хода.
 Права — как у shell: вызов проходит цепочку политики, классификатор команд смотрит в код (что он читает и меняет).
-Интерпретатор — ``sandbox.python`` из конфигурации; если он не найден на этом хосте без изоляции — интерпретатор ядра.
+Интерпретатор — ``sandbox.python`` из конфигурации; если он не найден на этом хосте без изоляции — интерпретатор ядра,
+в дистрибутиве песочницы без ``python`` — ``python3``.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from chebubryator3000.core.errors import Chebubryator3000Error
 from chebubryator3000.core.hooks import shell_command
 from chebubryator3000.core.risk import Effect, RiskClass, RiskLevel
 from chebubryator3000.core.sandbox.service import SandboxUnavailable
-from chebubryator3000.core.shellquote import shell_command
+from chebubryator3000.core.shellquote import quote, shell_command
 from chebubryator3000.core.tools.base import CallAspects, Tool, ToolContext, ToolResult
 
 CODE_LIMIT = 60_000
@@ -132,16 +133,24 @@ class Code(Tool):
         folder_name = f"{REPL_DIR}/{ctx.run_id or 'manual'}"
         (ctx.root / cell).write_text(wrap(code, f"{folder_name}/{STATE_FILE}", f"{folder_name}/{SOURCE_FILE}"), encoding="utf-8", newline="\n")
         (ctx.root / folder_name / SOURCE_FILE).write_text(code, encoding="utf-8", newline="\n")
-        command = shell_command([self._python(ctx, runtime.isolated), cell], runtime.profile(sandbox.shell_profile()))  # shell рантайма: в WSL — bash
+        command = self._command(ctx, runtime, sandbox, cell)
         request = sandbox.request(command, cwd=ctx.root, timeout_s=self.timeout_s, env={"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, step=ctx.step)
         return await sandbox.run_tool(request, ctx)
+
+    def _command(self, ctx: ToolContext, runtime: Any, sandbox: Any, cell: str) -> str:
+        """Команда ячейки в shell рантайма (в WSL — bash); в дистрибутиве бывает только ``python3`` — тогда он и запускается."""
+        profile = runtime.profile(sandbox.shell_profile())
+        interpreter = self._python(ctx, runtime.isolated)
+        if profile == "pwsh":
+            return shell_command([interpreter, cell], profile)
+        found = f"if command -v {quote(interpreter, profile)} >/dev/null 2>&1; then {shell_command([interpreter, cell], profile)}; else python3 {quote(cell, profile)}; fi"
+        return found
 
     def _python(self, ctx: ToolContext, isolated: bool) -> str:
         configured = str(ctx.services.config.sandbox.python or "python")
         if configured == "python" and not isolated and shutil.which("python") is None:
             return sys.executable  # тот же хост без изоляции: подходит интерпретатор самого ядра
         return configured
-
 
 def cleanup(root: Path, run_id: str) -> None:
     """Состояние REPL хода — временное: убрать в конце хода."""

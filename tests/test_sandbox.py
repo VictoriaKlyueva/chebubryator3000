@@ -388,7 +388,7 @@ def test_wsl_runtime_opens_the_seccomp_filter_inside_the_distro(tmp_path: Path):
     workspace.mkdir()
     spec = ExecSpec("ls", "bash", workspace, None, "workspace-write", "none", {}, 2.0, "2g", 256, "n", "run_1")
     argv, cwd, env = runtime.build(spec)
-    assert argv[:9] == ["wsl.exe", "-d", "Ubuntu-22.04", "--exec", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c"] and cwd is None and env == {} and runtime.fds() == ()
+    assert argv[:9] == ["wsl.exe", "-d", "Ubuntu-22.04", "--exec", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c"] and cwd is None and env["WSL_UTF8"] == "1" and "PATH" in env and runtime.fds() == ()  # вывод wsl.exe — в UTF-8
     opening, command = argv[9].split(" && ", 1)
     opened = shlex.split(opening)
     assert opened[:2] == ["exec", "9<"] and opened[2].endswith(".bpf") and opened[2].startswith((runtime.mount_root + "/") if os.name == "nt" else "/")  # файл фильтра — на диске Windows, виден из дистрибутива
@@ -396,6 +396,11 @@ def test_wsl_runtime_opens_the_seccomp_filter_inside_the_distro(tmp_path: Path):
     assert parts[0] == "exec" and parts[1] == "bwrap" and "--unshare-all" in parts and parts[parts.index("--seccomp") + 1] == "9"
     assert parts[parts.index("--ro-bind") + 1 : parts.index("--ro-bind") + 3] == ["/", "/"] and parts[parts.index("--bind") + 1 : parts.index("--bind") + 3] == [runtime.to_wsl(workspace)] * 2
     assert parts[parts.index("--chdir") + 1] == runtime.to_wsl(workspace) and parts[-3:] == ["bash", "-c", wrap_command("ls", "bash")]
+    assert parts[parts.index("prlimit") + 1 : parts.index("prlimit") + 3] == ["--as=2147483648", "--nproc=256"]  # лимиты ищутся в дистрибутиве, где и есть prlimit (FR-SBX-005)
+    setup = shlex.split(runtime.build(ExecSpec("true", "bash", workspace, None, "workspace-write", "none", {}, 2.0, "2g", 256, "n", "run_1", {"SETUP_TOKEN": "v"}))[0][9].split(" && ", 1)[1])
+    assert "SETUP_TOKEN=v" in setup  # секрет фазы настройки доходит до команды (FR-SBX-004)
+    noise = "wsl: Обнаружено присутствие localhost прокси, но он не отражен в WSL. WSL 2 в режиме NAT не поддерживает прокси-серверы localhost.\r\nbash: line 1: x: command not found\r\n"
+    assert runtime.clean_stderr(noise) == "bash: line 1: x: command not found\r\n"  # предупреждение запуска — не вывод команды
     assert runtime.detail() == {"runtime": "wsl+bwrap", "isolated": True, "seccomp": True}
     with pytest.raises(ValueError):
         runtime.build(ExecSpec("curl x", "bash", workspace, None, "workspace-write", "allowlist", {}, 2.0, "2g", 256, "n", None))

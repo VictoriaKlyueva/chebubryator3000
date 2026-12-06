@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from chebubryator3000.core.events import Actor, Event
+from chebubryator3000.core.policy.commands import classify
 from chebubryator3000.core.risk import Effect, RiskClass, RiskLevel
 from chebubryator3000.core.tools.base import Tool, ToolContext, ToolResult
+from chebubryator3000.core.tools.code import Code
 from chebubryator3000.core.tools.fs import FsEdit, FsPatch, FsRead, FsWrite, apply_context_patch
 from chebubryator3000.core.tools.gitignore import GitIgnore
 from chebubryator3000.core.tools.registry import ToolRegistry
@@ -34,6 +37,20 @@ def registry(services: Any = None, artifacts: Path | None = None) -> ToolRegistr
     for tool in (FsRead(), FsWrite(), FsEdit(), FsPatch(), FsTree(), Glob(), Grep(), Shell()):
         reg.register(tool)
     return reg
+
+
+def test_code_cell_starts_with_python3_when_the_distro_has_no_python(workdir):
+    """В дистрибутиве песочницы бывает только ``python3``: ячейка ищет интерпретатор перед запуском, иначе инструмент
+    «код» всегда падал с «python: command not found» (FR-CORE-016)."""
+    class Fake:
+        isolated = True
+        profile = staticmethod(lambda requested: requested)
+        shell_profile = staticmethod(lambda: "auto")
+
+    ctx = mk_ctx(workdir, SimpleNamespace(config=SimpleNamespace(sandbox=SimpleNamespace(python="python"))))
+    command = Code()._command(ctx, Fake(), Fake(), "cell.py")
+    assert command == "if command -v 'python' >/dev/null 2>&1; then 'python' 'cell.py'; else python3 'cell.py'; fi"
+    assert classify(command, workspace=workdir).level == RiskLevel.MEDIUM  # обычная команда, а не «неизвестный риск»
 
 
 # --- файловые инструменты (FR-CORE-017, FR-CORE-018, FR-CTX-011) ---------------------------------------------

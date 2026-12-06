@@ -362,6 +362,7 @@ class SandboxService:
             self._inflight.get(key, set()).discard(process)
         duration_ms = _ms(started)
         stdout, stderr, marker = split_marker(_decode(out_bytes), _decode(err_bytes))
+        stderr = runtime.clean_stderr(stderr)
         if secrets:
             stdout, stderr = _scrub(stdout, secrets), _scrub(stderr, secrets)
         stdout, stderr = _cap(stdout, self.config.output_max_chars), _cap(stderr, self.config.output_max_chars)

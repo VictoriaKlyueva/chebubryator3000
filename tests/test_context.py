@@ -248,6 +248,23 @@ def test_an_interrupted_tool_call_is_closed_where_it_happened_and_the_dialogue_g
     assert [(message["role"], message.get("tool_call_id")) for message in protocol] == [("user", None), ("assistant", None), ("tool", "c1"), ("user", None), ("assistant", None), ("tool", "c2"), ("user", None)]
     assert protocol[2]["content"].startswith("Результат не получен") and protocol[5]["tool_call_id"] == "c2" and protocol[-1]["content"] == "Дальше"
 
+
+def test_a_notice_between_a_call_and_its_result_follows_all_results(isolated_home):
+    """Одобрение человека приходит между сообщением с вызовами и результатом: модель должна увидеть результаты сразу за
+    вызовами, а заметку — после них. Иначе результат висит «сиротой» после сообщения человека, модель его не читает
+    и вызывает тот же инструмент заново (FR-CORE-002). Граница оборванного хода закрывается, как прежде (NFR-004)."""
+    log = log_of(isolated_home)
+    log.append("message", "s", HUMAN_ACTOR, {"kind": "human", "text": "Посмотри папку"}, run_id="run_1")
+    log.append("tool_call", "s", AGENT, {"calls": [{"id": "c1", "name": "shell", "args": {"command": "ls"}}, {"id": "c2", "name": "fs_tree", "args": {"depth": 2}}]}, run_id="run_1")
+    log.append("approval", "s", HUMAN_ACTOR, {"kind": "approval", "decision": "allow", "text": "Владелец одобрил shell: ls", "action_hash": "abc"}, run_id="run_1")
+    log.append("tool_result", "s", AGENT, {"id": "c2", "name": "fs_tree", "ok": True, "text": "дерево"}, run_id="run_1")
+    log.append("tool_result", "s", AGENT, {"id": "c1", "name": "shell", "ok": True, "text": "вывод ls"}, run_id="run_1")
+    log.append("tool_call", "s", AGENT, {"id": "c3", "name": "fs_read", "args": {"path": "a.py"}}, run_id="run_1")  # ход оборван
+    log.append("message", "s", HUMAN_ACTOR, {"kind": "human", "text": "Дальше"}, run_id="run_2")
+    protocol = to_openai(from_events(log.list("s")))
+    assert [(message["role"], message.get("tool_call_id")) for message in protocol] == [("user", None), ("assistant", None), ("tool", "c2"), ("tool", "c1"), ("user", None), ("assistant", None), ("tool", "c3"), ("user", None)]
+    assert protocol[3]["content"] == "вывод ls" and "одобрил" in protocol[4]["content"] and protocol[6]["content"].startswith("Результат не получен") and protocol[-1]["content"] == "Дальше"
+
 def test_tombstone_replays_folded_outputs_and_summary(isolated_home):
     log = log_of(isolated_home)
     sample_events(log)

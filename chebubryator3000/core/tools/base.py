@@ -226,8 +226,17 @@ class Tool:
         return {"tool": self.name, "args": args}
 
     def matcher(self, args: dict[str, Any]) -> str:
-        """Ключ для правила «на сессию» и для сопоставления с правилами."""
-        return self.name
+        """Ключ, по которому разрешение «на сессию» находится политикой."""
+        return action_matcher(self.name, args)
+
+
+def action_matcher(tool: str, args: dict[str, Any] | None) -> str:
+    """Образец действия для гранта «на сессию»: инструмент + первые слова команды, чтобы разрешение не стало индульгенцией;
+    у файловых инструментов — путь или шаблон. Запись гранта и поиск политикой обязаны считать его одинаково."""
+    args = args or {}
+    if tool in ("shell", "bash", "powershell") or "command" in args or "input" in args:
+        return f"{tool}:" + " ".join(str(args.get("command") or args.get("input") or "").strip().split()[:2])
+    return f"{tool}:{args.get('path', args.get('pattern', ''))}"
 
 
 def wrap_untrusted(text: str, source: str) -> str:

@@ -93,6 +93,22 @@ def test_input_into_an_interactive_session_is_checked_as_a_command(workdir):
     assert grant_matcher({"tool": "shell", "args": {"command": "git status"}}) == "shell:git status"
 
 
+def test_session_grant_is_found_by_the_key_it_was_stored_with(isolated_home, workdir):
+    """«Разрешено до конца сессии» срабатывает на то же действие (FR-UI-005): грант и политика считают образец одной функцией —
+    иначе человек отвечает «на сессию», а тот же вызов спрашивается снова. Другая команда — новый вопрос, как прежде."""
+    ctx = ToolContext(run_id="run_1", session_id="ses_policy", task_id=None, cwd=workdir, actor=AGENT)
+    built = build(isolated_home)
+    action = {"tool": "shell", "args": {"command": "python -c 'import os'"}}  # код внутри аргумента — неизвестный риск (FR-ROLE-014)
+    built["grants"].add("ses_policy", "shell", grant_matcher(action), granted_by=HUMAN)
+    engine = PolicyEngine(grants=built["grants"])
+    request = registry().policy_request("shell", action["args"], ctx)
+    assert request.matcher_key() == grant_matcher(action) == "shell:python -c"
+    granted = engine.decide(request, context(workdir, session_id="ses_policy"))
+    assert granted.effect == ALLOW and granted.via_grant and granted.reasons[-1]["code"] == "grant.session"
+    other = registry().policy_request("shell", {"command": "node -e 'process.exit()'"}, ctx)
+    assert engine.decide(other, context(workdir, session_id="ses_policy")).needs_approval and engine.decide(request, context(workdir, session_id="ses_other")).needs_approval  # другие первые слова и другая сессия — новый вопрос
+
+
 def test_classifier_sees_through_wrappers(workdir):
     def effect(command: str) -> str:
         return classify(command, workspace=workdir).effect
@@ -113,6 +129,28 @@ def test_classifier_sees_through_wrappers(workdir):
     assert classify("psql -f x.sql", workspace=workdir).level == RiskLevel.UNKNOWN  # файла нет — не видно
     (workdir / "x.sql").write_text("DROP TABLE users;", encoding="utf-8")
     assert classify("psql -f x.sql", workspace=workdir, read_file=lambda p: (workdir / p).read_text("utf-8")).effect == Effect.DESTROY
+
+
+def test_classifier_treats_streams_as_streams_and_gives_writes_their_effect(workdir):
+    """Перенаправления — не команды (FR-ROLE-014): ``2>/dev/null`` и ``2>&1`` не делают обычную команду «неизвестной»
+    (иначе режим «авто» спрашивал по каждой shell-команде); запись в файл через ``>``/``>>`` получает эффект,
+    вне рабочей области — уничтожение; тело heredoc — данные, а не команды."""
+    def verdict(command: str):
+        return classify(command, workspace=workdir)
+
+    quiet = verdict("ls -la; git log --oneline -5 2>/dev/null | cat")
+    assert quiet.effect == Effect.READ and quiet.level == RiskLevel.LOW and quiet.commands == ["ls", "git", "cat"]
+    assert verdict('python --version 2>&1; python3 --version 2>&1; echo "PWD=$PWD"').level == RiskLevel.MEDIUM
+    assert verdict("command -v python3 python py 2>/dev/null; ls /usr/bin/python* 2>/dev/null; echo '---'; uname -a").effect == Effect.READ
+    assert verdict('cd "C:/p" && python -m unittest -v 2>&1 | tail -40').effect == Effect.MODIFY
+    assert verdict("echo secret > token.txt").effect == Effect.MODIFY
+    assert verdict("echo line >> log.txt").effect == Effect.ADDITIVE
+    assert verdict("echo x > /etc/passwd").effect == Effect.DESTROY
+    assert verdict("echo x > ../outside.txt").effect == Effect.DESTROY
+    assert verdict("echo x > /mnt/" + str(workdir)[0].lower() + str(Path(workdir).as_posix())[2:] + "/note.txt").effect == Effect.MODIFY  # тот же диск в записи WSL
+    assert verdict("sort < in.txt | head").effect == Effect.READ
+    assert verdict("cat <<'EOF' > /dev/null\nrm -rf /\nEOF").effect == Effect.READ
+    assert verdict("python3 - <<'EOF' | tee >(gzip > out.gz)\nprint(1)\nEOF").commands == ["python3", "tee", "gzip"]
 
 
 # --- разрешение правил (FR-FW-005, I-09) ---------------------------------------------------------------------

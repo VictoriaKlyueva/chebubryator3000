@@ -26,7 +26,7 @@ from chebubryator3000.core.tools.gitignore import translate_glob
 READ_ONLY: frozenset[str] = frozenset(
     {
         "ls", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "pwd", "echo", "printf",
-        "which", "where", "whereis", "type", "file", "stat", "du", "df", "tree", "diff", "cmp", "sort", "uniq", "cut", "tr",
+        "which", "where", "whereis", "type", "command", "file", "stat", "du", "df", "tree", "diff", "cmp", "sort", "uniq", "cut", "tr",
         "date", "whoami", "uname", "ps", "jq", "true", "false", "test", "[", "basename", "dirname", "realpath", "readlink",
         "sha256sum", "md5sum", "sha1sum", "env", "printenv", "id", "hostname", "nproc", "lsof", "seq", "nl", "strings",
         "xxd", "od", "tac", "comm", "git", "awk", "gawk", "sed", "find", "sqlite3",
@@ -88,6 +88,11 @@ SCRIPT_SUFFIXES: tuple[str, ...] = (".py", ".sh", ".bash", ".zsh", ".ps1", ".js"
 
 WRAPPER_OPTIONS: frozenset[str] = frozenset({"sudo", "doas", "nohup", "time", "command", "exec", "builtin", "start", "call"})
 
+REDIRECT = "__redirect__"  # особая команда: запись в файл через перенаправление
+_MARK = "\x00"  # метка такой части при разборе
+NULL_DEVICES: tuple[str, ...] = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/zero", "/dev/full", "/dev/tty", "/dev/random", "/dev/urandom", "/dev/fd/", "/proc/self/fd/")
+TEMP_ROOTS: tuple[str, ...] = ("/tmp/", "/var/tmp/")  # временное пространство песочницы: файл в нём ничего не ломает
+
 KEYWORDS: frozenset[str] = frozenset({"then", "else", "do", "done", "fi", "esac", "if", "while", "until", "for", "in", "{", "}", "!"})
 
 DESTRUCTIVE_SQL = re.compile(
@@ -142,6 +147,10 @@ def parse(command: str) -> list[SimpleCommand]:
     """Разобрать команду на простые команды: кавычки, ``&& || ; | &``, подстановки, обёртки, вложенные ``-c``."""
     out: list[SimpleCommand] = []
     for part in _split_top(command):
+        if part.startswith(_MARK):
+            op, _, target = part[1:].partition(" ")
+            out.append(SimpleCommand(REDIRECT, [op, target], raw=part[1:]))
+            continue
         simple = _simple(part)
         if simple is None:
             continue
@@ -151,44 +160,56 @@ def parse(command: str) -> list[SimpleCommand]:
 
 
 def _split_top(text: str) -> list[str]:
-    """Разрезать по операторам верхнего уровня; ``$(…)`` и ```…` `` — отдельные части (их содержимое тоже команда)."""
+    """Разрезать по операторам верхнего уровня; скобки подстановок ``$( )`` и ``` `` ``` — тоже границы, их содержимое
+    классифицируется как команды. Перенаправление потока — не команда: ``2>/dev/null`` и ``2>&1`` исчезают, а ``> файл``
+    становится особой частью ``REDIRECT`` — записью в этот файл."""
     parts: list[str] = []
-    buffers: list[list[str]] = [[]]  # стек: вложенные $( … )
+    buffer: list[str] = []
+
+    def flush() -> None:
+        part = "".join(buffer).strip()
+        buffer.clear()
+        if part:
+            parts.append(part)
+
     quote: str | None = None
     depth_brace = 0
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
         if quote:
-            buffers[-1].append(ch)
+            buffer.append(ch)
             if ch == quote:
                 quote = None
+                if ch == "`":
+                    flush()
             i += 1
             continue
         if ch == "\\" and i + 1 < n:
-            buffers[-1].append(text[i : i + 2])
+            buffer.append(text[i : i + 2])
             i += 2
             continue
-        if ch == "`":
-            end = text.find("`", i + 1)
-            if end > i:
-                parts.append(text[i + 1 : end])
-                i = end + 1
-                continue
-        if text.startswith("$(", i):
-            parts.append("".join(buffers[-1]))
-            buffers.append([])
-            i += 2
-            continue
-        if ch == "(" and len(buffers) == 1:
-            parts.append("".join(buffers[-1]))
-            buffers[-1] = []
+        if ch in "'\"":
+            buffer.append(ch)
+            quote = ch
             i += 1
             continue
-        if ch == ")":
-            if len(buffers) > 1:
-                parts.append("".join(buffers.pop()))
-                buffers[-1] = []
+        if ch == "`":
+            flush()
+            quote = ch
+            i += 1
+            continue
+        if text.startswith("$((", i):  # арифметика: сравнения внутри — не перенаправления
+            close = _close_paren(text, i + 1)
+            buffer.append(text[i : close + 1])
+            i = close + 1
+            continue
+        if text.startswith("$(", i):
+            flush()
+            i += 2
+            continue
+        if ch in "()":  # $(…), подъоболочка, подстановка процесса
+            flush()
             i += 1
             continue
         if ch == "{":
@@ -199,24 +220,103 @@ def _split_top(text: str) -> list[str]:
             depth_brace = max(0, depth_brace - 1)
             i += 1
             continue
-        if ch == "'" or ch == '"':
-            quote = ch
-            buffers[-1].append(ch)
-            i += 1
+        if depth_brace == 0 and (ch in "<>" or text.startswith("&>", i)):
+            i = _redirect(text, i, buffer, parts)
             continue
-        if len(buffers) == 1 and depth_brace == 0 and _is_operator(text, i):
-            parts.append("".join(buffers[-1]))
-            buffers[-1] = []
+        if depth_brace == 0 and _is_operator(text, i):
+            flush()
             i += 2 if text.startswith("&&", i) or text.startswith("||", i) else 1
             continue
-        buffers[-1].append(ch)
+        buffer.append(ch)
         i += 1
-    parts.append("".join(buffers[-1]))
-    return [p.strip() for p in parts if p.strip()]
+    flush()
+    return parts
 
 
 def _is_operator(text: str, i: int) -> bool:
-    return text[i] in ";|&\n" or text.startswith("&&", i) or text.startswith("||", i) or (text[i] == ">" and i > 0 and text[i - 1].isdigit())
+    return text[i] in ";|&\n" or text.startswith("&&", i) or text.startswith("||", i)
+
+
+def _redirect(text: str, start: int, buffer: list[str], parts: list[str]) -> int:
+    """Перенаправление с позиции ``start``; возвращает позицию после него. Номер потока (``2>``) уходит из команды,
+    ``/dev/null`` и подобные цели ничего не меняют, heredoc пропускается до ограничителя."""
+    i = start + (1 if text[start] == "&" else 0)
+    op = text[i]
+    i += 1
+    while i < len(text) and text[i] in "<>|&-":
+        op += text[i]
+        i += 1
+    op = op.lstrip("&")  # &>файл: оба потока в файл — как >
+    kept = "".join(buffer)
+    tail = kept.rsplit(None, 1)[-1] if kept.strip() else ""
+    if op[0] == ">" and tail.isdigit() and start > 0 and not text[start - 1].isspace():
+        buffer[:] = [kept[: len(kept) - len(tail)]]  # 2> — номер потока, не аргумент
+    if "&" in op:
+        return _word_end(text, i)  # 2>&1, <&0 — дублирование потоков, файла нет
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    if i < len(text) and text[i] == "(":  # >(команда), <(команда): скобка — граница, содержимое классифицируется как команда
+        return i
+    if op.startswith("<<") and not op.startswith("<<<"):
+        end = _word_end(text, i)
+        line_end = text.find("\n", end)
+        if line_end < 0:
+            return len(text)
+        head = "".join(buffer).strip()  # команда до heredoc — первой, как в тексте
+        buffer.clear()
+        parts.extend(([head] if head else []) + _split_top(text[end:line_end]))  # остальное в строке с heredoc — команды и перенаправления
+        return _heredoc_end(text, line_end + 1, text[i:end].strip("\"'"))
+    end = _word_end(text, i)
+    target = text[i:end]
+    if op[0] == ">" and target and not target.startswith(NULL_DEVICES):
+        parts.append(_MARK + (">>" if op.startswith(">>") else ">") + " " + target)
+    return end
+
+
+def _word_end(text: str, start: int) -> int:
+    quote: str | None = None
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch == "\\" and i + 1 < len(text):
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch.isspace() or ch in ";|&<>()":
+            break
+        i += 1
+    return i
+
+
+def _close_paren(text: str, start: int) -> int:
+    depth = 0
+    quote: str | None = None
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(text)
+
+
+def _heredoc_end(text: str, position: int, delimiter: str) -> int:
+    """Тело heredoc — данные, а не команды: пропустить до строки с ограничителем."""
+    for line in text[position:].splitlines(keepends=True):
+        position += len(line)
+        if line.strip() == delimiter:
+            break
+    return position
 
 
 _ESCAPABLE = set(" \"'`$&;|<>()\\*?[]~#=^{}!")
@@ -277,6 +377,8 @@ def _simple(part: str) -> SimpleCommand | None:
         return _simple(" ".join(words[1:]))
 
     # обёртки без содержимого: sudo rm …, nohup python …, env A=1 cmd
+    if name == "command" and any(a in ("-v", "-V") for a in args):
+        return SimpleCommand(name, [a for a in args if a not in ("-v", "-V")], env, part)  # command -v ищет имя, а не запускает его
     fed = False
     while name in WRAPPER_OPTIONS or name in ("nice", "timeout", "env", "xargs", "watch"):
         if name == "xargs":
@@ -364,10 +466,12 @@ def classify(command: str, *, workspace: Path | None = None, read_file: Any = No
         level = RiskLevel.LOW
     else:
         level = RiskLevel.MEDIUM
-    return Verdict(effect, level, [s.name for s in commands], unknown, notes)
+    return Verdict(effect, level, [s.name for s in commands if s.name != REDIRECT], unknown, notes)
 
 
 def _effect_of(simple: SimpleCommand, workspace: Path | None, read_file: Any) -> tuple[str, bool, str | None]:
+    if simple.name == REDIRECT:
+        return _redirect_effect(simple.args[0], simple.args[1], workspace)
     if simple.script_file is not None:
         return _script_effect(simple, workspace, read_file)
     if simple.unknown and simple.inline_code is not None:
@@ -413,6 +517,29 @@ def _effect_of(simple: SimpleCommand, workspace: Path | None, read_file: Any) ->
     if simple.name in MODIFYING:
         return Effect.MODIFY, False, None
     return Effect.MODIFY, True, f"неизвестная команда {simple.name}"
+
+
+def _redirect_effect(op: str, target: str, workspace: Path | None) -> tuple[str, bool, str | None]:
+    """Запись через ``>``/``>>``: в рабочей области и во временном пространстве — изменение (откат по снимку хода)
+    или добавление; вне их перезапись чужого файла — всегда человек."""
+    if ".." in Path(target).parts or _outside(target, workspace):
+        return Effect.DESTROY, False, "запись через перенаправление вне рабочей области"
+    return (Effect.ADDITIVE if op == ">>" else Effect.MODIFY), False, None
+
+
+def _outside(target: str, workspace: Path | None) -> bool:
+    if workspace is None or not target.startswith("/") or target.startswith(TEMP_ROOTS):
+        return False
+    root = Path(workspace).resolve()
+    candidate = Path(target)
+    mounted = re.fullmatch(r"/mnt/([a-z])(/.*)?", target)
+    if mounted and root.drive:  # путь в записи дистрибутива WSL к тому же диску, что и рабочая область
+        candidate = Path(f"{mounted.group(1).upper()}:{mounted.group(2) or '/'}")
+    try:
+        candidate.resolve().relative_to(root)
+    except ValueError:
+        return True
+    return False
 
 
 def _script_effect(simple: SimpleCommand, workspace: Path | None, read_file: Any) -> tuple[str, bool, str | None]:

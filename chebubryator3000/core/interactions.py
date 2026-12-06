@@ -20,6 +20,7 @@ from chebubryator3000.core.storage.sqlite import Database
 from chebubryator3000.core.telemetry import get_logger
 from chebubryator3000.core.telemetry.audit import AuditLog
 from chebubryator3000.core.timeutil import now
+from chebubryator3000.core.tools.base import action_matcher
 
 log = get_logger("interactions")
 
@@ -525,14 +526,8 @@ class InteractionService:
 
 
 def grant_matcher(action: dict[str, Any]) -> str:
-    """Образец действия для гранта сессии: инструмент + первые слова команды (чтобы «на сессию» не стало индульгенцией)."""
-    tool = str(action.get("tool", ""))
-    args = action.get("args") or {}
-    if tool in ("shell", "bash", "powershell") or "command" in args or "input" in args:
-        command = str(args.get("command") or args.get("input") or "")
-        parts = command.strip().split()
-        return f"{tool}:" + " ".join(parts[:2])
-    return f"{tool}:{args.get('path', args.get('pattern', ''))}"
+    """Образец действия для гранта сессии — тот же, по которому политика потом находит грант (FR-UI-005)."""
+    return action_matcher(str(action.get("tool", "")), action.get("args") or {})
 
 
 def _format_answers(questions: list[Question], answers: list[dict[str, Any]], state: str) -> str:
