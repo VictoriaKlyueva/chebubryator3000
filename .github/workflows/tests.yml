@@ -1,5 +1,6 @@
 # Автотесты на обеих обязательных ОС (NFR-001, FR-UI-012) и в CI — проверка зависимостей и исходников (FR-LLM-007),
-# таблица правил с обходами (FR-ROLE-015). Добавлено вместе с кодом 1.0.0; на GitHub Actions ещё не запускалось.
+# таблица правил с обходами (FR-ROLE-015). Запускается на GitHub Actions при каждом push и pull request.
+# Документация проекта git не отслеживает: без неё тест карты трассируемости пропускается.
 name: tests
 
 on:
@@ -23,4 +24,4 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest tests/ -q -p no:cacheprovider
+      - run: python -m pytest tests/ -q -p no:cacheprovider --continue-on-collection-errors  # ошибка сбора одного файла не прячет остальные

@@ -1,4 +1,4 @@
-"""Типы протокола ядра ↔ шлюза: OpenAI-совместимый (chat completions + tools, streaming; embeddings) (ADR-0012)."""
+"""Типы протокола ядра ↔ шлюза: OpenAI-совместимый (chat completions + tools, streaming; embeddings)."""
 
 from __future__ import annotations
 

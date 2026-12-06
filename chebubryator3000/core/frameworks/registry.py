@@ -4,7 +4,7 @@ FR-FW-005, FR-FW-006, FR-FW-007, FR-FW-008, FR-FW-009, FR-FW-010, FR-FW-011, FR-
 Жизненный цикл: черновик → валидация → активен (после подтверждения владельцем) → отключён / архив; новая версия снова
 начинается с черновика. Область действия — параметр установки: system → project → session; сессия фиксирует версии
 активных фреймворков и продолжает работать с ними, пока установка не снята. Правила нескольких фреймворков попада-
-ют в движок политики с областью и источником — порядок и потолки разрешает он (ADR-0007, I-09).
+ют в движок политики с областью и источником — порядок и потолки разрешает он.
 """
 
 from __future__ import annotations
@@ -495,8 +495,10 @@ class FrameworkRegistry:
     def effective(self, session_id: str, *, project_id: str | None = None, refresh: bool = False) -> list[EffectiveFramework]:
         """Фреймворки, действующие в сессии: активные установки system → project → session без дублирования.
         Сессия фиксирует версии (FR-FW-012): продолжение работает с ними, пока установка не снята; ``refresh`` берёт новые."""
-        live = self._live(project_id, session_id)
         session = self.sessions.get(session_id) if self.sessions is not None else None
+        if project_id is None and session is not None:
+            project_id = session.project_id  # установка на уровне проекта действует в сессии проекта, даже если вызывающий его не назвал
+        live = self._live(project_id, session_id)
         pinned = {str(pin.get("framework_id")): pin for pin in session.frameworks} if session is not None and session.frameworks and not refresh else {}
         chosen: list[tuple[Installation, str]] = []
         for installation in live:
@@ -520,7 +522,7 @@ class FrameworkRegistry:
         return result
 
     def _pin(self, session_id: str, session: Any, chosen: list[tuple[Installation, str]]) -> None:
-        """Зафиксировать действующий набор в сессии (I-14). Первая фиксировка тихая; изменение набора — событие журнала."""
+        """Зафиксировать действующий набор в сессии. Первая фиксировка тихая; изменение набора — событие журнала."""
         if session is None:
             return
         signature = [{**installation.to_dict(), "version": version} for installation, version in chosen]
@@ -772,10 +774,23 @@ class FrameworkRegistry:
             manifest = dict((obj or {}).get("manifest") or {})
             violations = validate(manifest)
             if not violations:
-                return self.register(manifest, by=by), []
+                return self._register_draft(manifest, by=by), []
             if attempt < SYNTHESIS_REPAIRS:
                 messages = [*messages, {"role": "assistant", "content": json.dumps({"manifest": manifest}, ensure_ascii=False)}, {"role": "user", "content": "Манифест не прошёл проверку. Устрани перечисленные нарушения и верни манифест целиком:\n- " + "\n- ".join(str(item) for item in violations[:SYNTHESIS_FEEDBACK])}]
         return None, violations
+
+    def _register_draft(self, manifest: dict[str, Any], *, by: Actor) -> Framework:
+        """Черновик по описанию сохраняется очередной версией, если модель снова предложила тот же идентификатор с
+        другим содержимым: повторное описание — следующий черновик, а не отказ «поднимите версию» (FR-FW-008)."""
+        try:
+            return self.register(manifest, by=by)
+        except Chebubryator3000Error as exc:
+            if exc.code != "framework.version-exists":
+                raise
+        current = self.get(str(manifest["id"]))
+        parts = (str(current.current_version if current is not None else "") or "1.0.0").split(".")
+        parts = [int(part) if part.isdigit() else 0 for part in parts[:3]] + [0, 0, 0]
+        return self.register({**manifest, "version": f"{parts[0]}.{parts[1]}.{parts[2] + 1}"}, by=by)
 
 
 def _applies(rule: dict[str, Any], task_kind: str | None) -> bool:

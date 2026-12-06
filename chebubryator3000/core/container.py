@@ -1,4 +1,4 @@
-"""Корень композиции: ``CoreServices`` собирает службы ядра и связывает их (ADR-0002, ADR-0014).
+"""Корень композиции: ``CoreServices`` собирает службы ядра и связывает их.
 
 Один объект на процесс ядра: хранилище, журнал, аудит, идентичность, задачи, сессии, взаимодействия, шлюз и бюджеты,
 политика и правила, реестр инструментов, песочница, контекст и компилятор промпта, точки решений, навыки, память,
@@ -136,18 +136,18 @@ class CoreServices:
     triggers: Any = None  # входящие события внешних систем: вебхуки и опрос → задачи (FR-AST-005, FR-TEAM-011)
     conversation: Any = None  # откат и ветвление разговора без потери журнала (FR-CORE-030)
     explain: Any = None  # объяснение хода человеческим языком: /why, правила с источниками, уровень агентности (FR-UI-016)
-    evals: Any = None  # оценка: наборы, прогоны, отчёты с интервалами, основание сдвига границы (ADR-0025)
+    evals: Any = None  # оценка: наборы, прогоны, отчёты с интервалами, основание сдвига границы
     learning: Any = None  # цикл улучшения: навыки из трасс, правки с оценкой на контрольной части (FR-MEM-011, FR-FW-023)
-    readiness: Any = None  # готовность окружения: blueprint проекта, initialize, smoke-тест до работы агента (ADR-0022)
-    workspace: Any = None  # рабочая область: адаптеры git/file, снимки, блокировки (ADR-0009)
-    openspec: Any = None  # OpenSpec: спецификации и задачи как файлы репозитория (ADR-0024)
+    readiness: Any = None  # готовность окружения: blueprint проекта, initialize, smoke-тест до работы агента
+    workspace: Any = None  # рабочая область: адаптеры git/file, снимки, блокировки
+    openspec: Any = None  # OpenSpec: спецификации и задачи как файлы репозитория
     procedures: Any = None  # движок процедур (FR-FLOW)
     orchestration: Any = None  # оркестрация задач: режимы декомпозиции, подзадачи, назначение, ожидание (FR-FLOW-006, FR-FLOW-010)
-    secrets: Any = None  # хранилище секретов коннекторов — на хосте (FR-ROLE-010, I-17)
+    secrets: Any = None  # хранилище секретов коннекторов — на хосте (FR-ROLE-010)
     connectors: Any = None  # коннекторы: GitHub, Jira, Confluence, уведомления (FR-FW-021)
-    outbox: Any = None  # аутбокс внешних записей (ADR-0023, FR-TEAM-009)
+    outbox: Any = None  # аутбокс внешних записей (FR-TEAM-009)
     lint_command: str | None = None
-    gateway_keys: Any = None  # записи ``.env`` шлюза в памяти процесса: наружу — только имена, значения — лишь в заголовок запроса (I-01, FR-LLM-014)
+    gateway_keys: Any = None  # записи ``.env`` шлюза в памяти процесса: наружу — только имена, значения — лишь в заголовок запроса (FR-LLM-014)
     gateway_process: Any = None  # процесс LiteLLM Proxy, поднятый ядром (режим ``litellm``, FR-LLM-001); в прямом режиме — None
     gateway_note: str = ""  # что вышло с автозапуском LiteLLM: пояснение для интерфейса и диагностики
     restart_hook: Any = None  # перезапуск ядра по команде из интерфейса (FR-UI-020); ставит CoreService
@@ -466,7 +466,7 @@ class CoreServices:
 
     def policy_ceilings(self, session_id: str) -> dict[str, Any]:
         """Потолки прав от фреймворков: изоляция, сеть, порог подтверждений, набор инструментов — движение только
-        в сторону строгости (I-09)."""
+        в сторону строгости."""
         if self.frameworks is None:
             return {}
         project_id = self.project_id_of(session_id)
@@ -511,7 +511,7 @@ class CoreServices:
         return merged
 
     def apply_framework_limits(self, session_id: str, *, run_id: str, task_id: str | None) -> dict[str, float]:
-        """Бюджеты фреймворков — потолки конкретного хода (и задачи): ниже только ужесточение (FR-LLM-005, I-09)."""
+        """Бюджеты фреймворков — потолки конкретного хода (и задачи): ниже только ужесточение (FR-LLM-005)."""
         if self.frameworks is None:
             return {}
         limits = self.frameworks.limits_for(session_id, project_id=self.project_id_of(session_id))

@@ -1,4 +1,4 @@
-"""Хуки событий (FR-EXT-005, FR-FW-020; ADR-0013): контракт, совместимый с распространённым, и декларативные хуки фреймворков.
+"""Хуки событий (FR-EXT-005, FR-FW-020): контракт, совместимый с распространённым, и декларативные хуки фреймворков.
 
 События цикла — ``session.start``, ``user.prompt``, ``tool.pre``, ``tool.post``, ``stop``, ``pre.compact`` — цикл вызывает
 синхронно, и часть из них блокирует (``tool.pre``, ``stop``, ``pre.compact``): код возврата 2 = блок, вывод — причина.
@@ -6,8 +6,8 @@
 хук слушает шину событий ядра. Имена принимаются и в распространённом написании (``PreToolUse``, ``Stop``…).
 
 Хук-команда исполняется только в песочнице; вход — файл JSON, его путь передаётся последним аргументом и в переменной
-``CHEBUBRYATOR3000_HOOK_INPUT`` (песочница не передаёт stdin). Команда списком аргументов собирается под профиль shell хоста
-(``argv: [python, hooks/lint.py]``), строкой — пишется для этого профиля сразу. Вывод ``user.prompt`` становится
+``CHEBUBRYATOR3000_HOOK_INPUT`` (песочница не передаёт stdin). Команда списком аргументов собирается под профиль shell внутри песочницы
+(``argv: [python, hooks/lint.py]``), строкой — пишется для shell внутри песочницы сразу. Вывод ``user.prompt`` становится
 дополнительным контекстом разговора. Доверие: хуки проекта (``.chebubryator3000/hooks.json``) работают только в доверенной
 папке и только пока файл не менялся с момента одобрения человеком (хэш).
 Декларативный хук фреймворка — «событие → действие»: уведомление, предложение в аутбокс, задача; ``after: N`` — не раньше
@@ -67,7 +67,7 @@ class HookSpec:
     event: str
     source: str  # config | project | framework:<id>@<version>
     matcher: str = ""  # шаблон имени инструмента (для tool.pre / tool.post)
-    command: str = ""  # строка команды для shell профиля хоста
+    command: str = ""  # строка команды для shell внутри песочницы
     argv: list[str] = field(default_factory=list)  # команда списком — собирается с экранированием под профиль shell
     timeout_s: float = 60.0
     after: int = 1
@@ -281,7 +281,7 @@ class HookService:
         path = ctx.root / ".chebubryator3000" / "hooks" / f"{new_id('hook')}.json"
         write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=1, default=str))
         relative = Path(os.path.relpath(path, ctx.root)).as_posix()  # путь от корня рабочей области: одинаков на хосте и в контейнере
-        command = shell_command(hook.argv or hook.command, self.core.sandbox.shell_profile(), relative)
+        command = shell_command(hook.argv or hook.command, await self.core.sandbox.command_profile(), relative)  # профиль shell внутри песочницы, не на хосте
         try:
             run = await self.core.sandbox.execute(self.core.sandbox.request(command, cwd=ctx.root, step=f"hook:{hook.event}", env={INPUT_ENV: relative}, timeout_s=hook.timeout_s), ctx)
         finally:

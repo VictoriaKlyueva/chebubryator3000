@@ -239,7 +239,39 @@ async def test_code_steps_and_the_terminal_gate_close_the_task_without_a_single_
 
 
 @async_test
-async def test_failed_code_step_rolls_the_workspace_back_releases_the_lock_and_leaves_the_task_open(isolated_home, workdir):
+async def test_validator_paths_and_patterns_receive_the_inputs_of_the_procedure_and_the_installation_parameters(isolated_home, workdir):
+    """Пути, образец и файл схемы валидатора получают вводы процедуры и параметры установки (FR-FW-017): на настоящей
+    модели фреймворк по описанию писал specs/{change}/spec.md, а гейт «файл существует» трижды «не находил» его —
+    искал файл с буквальными скобками в имени."""
+    manifest = merged(manifest_of(), {
+        "parameters": {"spec_dir": {"type": "string", "default": "specs"}},
+        "task_kinds": {"spec": {"title": "Спецификация", "procedure": "spec"}},
+        "validators": {
+            "spec_file": {"type": "file_exists", "paths": ["${spec_dir}/{change}/spec.md"]},
+            "spec_words": {"type": "regex", "pattern": "## Сценарии", "paths": ["${spec_dir}/{change}/spec.md"]},
+        },
+        "procedures": {"spec": {
+            "inputs": ["change"],
+            "nodes": {"file": {"kind": "gate", "validator": "spec_file"}, "words": {"kind": "gate", "validator": "spec_words"}},
+            "edges": [{"from": "file", "to": "words", "when": "passed"}],
+        }},
+    })
+    manifest.update(id="spec-flows", name="Спецификации")  # та же версия «flows» с другим содержимым не принимается
+    core, server = await core_of(isolated_home)
+    try:
+        session = await installed(core, manifest, workdir)
+        (workdir / "specs" / "greet").mkdir(parents=True)
+        (workdir / "specs" / "greet" / "spec.md").write_text("# Спецификация\n\n## Сценарии\n\n- имя задано\n", encoding="utf-8")
+        for change, expected in (("greet", COMPLETED), ("missing", BLOCKED)):
+            task = core.tasks.create(goal="Проверить спецификацию", session_id=session.id, actor=OWNER, kind="spec", meta={"inputs": {"change": change}})
+            await core.procedures.run_task(task_id=task.id, session_id=session.id, actor=OWNER, interface="cli", workspace_root=workdir)
+            run = run_of(core, task)
+            steps = core.procedures.steps(run.id)
+            assert run.status == expected, (change, run.status, run.awaiting)
+            assert steps[0]["outputs"]["passed"] is (change == "greet") and change in steps[0]["outputs"]["evidence"] and "{change}" not in steps[0]["outputs"]["evidence"]
+        assert core.tasks.get(task.id).status == TaskStatus.BLOCKED and server.requests == []  # нет файла — задача возвращена человеку, модель не звалась
+    finally:
+        await finish(core, server)
     core, server = await core_of(isolated_home)
     try:
         session = await installed(core, manifest_of(), workdir)
@@ -421,6 +453,41 @@ async def test_expired_approval_counts_as_a_denial(isolated_home, workdir):
         settled = await settle(core, run.id, COMPLETED, BLOCKED, FAILED, timeout=10)
         assert settled.status == COMPLETED and core.tasks.get(task.id).status == TaskStatus.REWORK
         assert core.interactions.get(interaction_id).state == "expired" and "Срок ожидания истёк" in core.tasks.gate_results(task.id)[-1]["detail"]  # FR-UI-013
+    finally:
+        await finish(core, server)
+
+
+@async_test
+async def test_a_person_sees_the_inputs_of_the_procedure_in_the_title_of_the_request(isolated_home, workdir):
+    """Заголовок запроса человеку получает вводы процедуры: «Утвердить изменение «login»», а не «{change}» (FR-FW-019)."""
+    core, server = await core_of(isolated_home)
+    try:
+        session = await installed(core, with_node(manifest_of(), "change", "approve", title="Утвердить изменение «{change}»"), workdir)
+        server.enqueue(gw.text("Готово"))
+        task = core.tasks.create(goal="Сделай", session_id=session.id, actor=OWNER, kind="change", meta={"inputs": {"change": "login"}})
+        await core.loop.run(RunRequest(session_id=session.id, task_id=task.id, text="Сделай", actor=OWNER, interface="cli", workspace_root=workdir, wait=False))
+        await wait_until(lambda: [item.type for item in core.interactions.pending(session.id)] == ["approval"], message="одобрение не открылось")
+        assert core.interactions.pending(session.id)[0].title == "Утвердить изменение «login»"
+    finally:
+        await finish(core, server)
+
+
+@async_test
+async def test_a_rejected_checklist_carries_the_person_s_comment_to_the_one_who_reworks(isolated_home, workdir):
+    """Человек отклонил чек-лист с комментарием — комментарий в результате узла: иначе дорабатывающий видит «Не отмечены
+    обязательные пункты: []» без причины (FR-FW-019)."""
+    core, server = await core_of(isolated_home)
+    try:
+        session = await installed(core, manifest_of(), workdir)
+        task, _ = await start(core, session, workdir, "ask", wait=False)
+        run = run_of(core, task)
+        core.interactions.answer(run.awaiting["interaction_id"], {"text": "done.txt"}, by=OWNER)
+        await wait_until(lambda: [item.type for item in core.interactions.pending(session.id)] == ["checklist"])
+        checklist = core.interactions.pending(session.id)[0]
+        core.interactions.answer(checklist.id, {"decision": "reject", "items": [{"id": 0, "checked": True}, {"id": 1, "checked": True}], "comment": "Добавь пример использования"}, by=OWNER)
+        settled = await settle(core, run.id, COMPLETED, BLOCKED, FAILED)
+        assert settled.status == BLOCKED and settled.nodes["review"]["verdict"] == "rejected"
+        assert settled.nodes["review"]["output"]["comment"] == "Добавь пример использования" and settled.nodes["review"]["output"]["evidence"] == "Человек: reject — Добавь пример использования"
     finally:
         await finish(core, server)
 
@@ -644,6 +711,8 @@ async def test_model_cascade_escalates_the_agent_step_after_the_first_failure(is
         run = run_of(core, task)
         assert [request["model"] for request in server.requests] == ["fast", "strong"] and run.attempts == {"draft": 2, "check": 2}
         assert "(доработка)" in result.text.splitlines()[0] and core.tasks.get(task.id).status == TaskStatus.REWORK
+        repeated = str(server.requests[1]["messages"][-1]["content"])  # повторный шаг узнаёт, почему его вернули: иначе он вслепую повторяет то же самое
+        assert "Шаг запущен повторно — узел «check» вернул работу на этот шаг" in repeated and "Сделай:" in repeated and "Шаг запущен повторно" not in str(server.requests[0]["messages"][-1]["content"])
     finally:
         await finish(core, server)
 

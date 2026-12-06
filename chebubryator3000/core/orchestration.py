@@ -4,7 +4,7 @@
 фреймворка (``agency.decomposition``; без него — пресет уровня ``agency.default_level``):
 
 * ``none`` — задачи этого типа не разбиваются;
-* ``template`` — подзадачи задаёт процедура: шаги «агент» (скрытые подзадачи, ADR-0019) и действие кода ``task.create``;
+* ``template`` — подзадачи задаёт процедура: шаги «агент» (скрытые подзадачи) и действие кода ``task.create``;
 * ``model`` — оркестратор-модель создаёт подзадачи инструментами ``task_create`` / ``task_assign`` в пределах прав ролей;
 * ``human`` — разбивает только человек (``chebubryator3000 tasks new --parent``).
 
@@ -120,7 +120,7 @@ class Orchestrator:
         parent = self.core.tasks.require(task_id)
         mode, max_depth = self.mode_for(session_id, parent.project_id, parent.kind)
         if mode not in ALLOWED["model"]:
-            raise OrchestrationError(f"Подзадачи задач типа «{parent.kind}» задаёт {WHO[mode]}; оркестратору это недоступно (FR-FLOW-006)", code="decomposition.mode")
+            raise OrchestrationError(f"Подзадачи задач типа «{parent.kind}» задаёт {WHO[mode]}; оркестратору это недоступно", code="decomposition.mode")
         return parent, mode, max_depth
 
     # --- создание подзадач ------------------------------------------------------------------------------------------
@@ -132,7 +132,7 @@ class Orchestrator:
         mode, max_depth = self.mode_for(session_id, parent.project_id, parent.kind)
         if by != "human":
             if mode == "none" or mode not in ALLOWED[by]:
-                raise OrchestrationError(f"Подзадачи задач типа «{parent.kind}» задаёт {WHO[mode]}, а не {CREATOR[by]} (FR-FLOW-006)", code="decomposition.mode")
+                raise OrchestrationError(f"Подзадачи задач типа «{parent.kind}» задаёт {WHO[mode]}, а не {CREATOR[by]}", code="decomposition.mode")
             if task_depth(core.tasks, parent.id) >= max_depth:
                 raise OrchestrationError(f"Достигнута максимальная глубина декомпозиции ({max_depth}) для задач типа «{parent.kind}»", code="decomposition.depth")
         prepared: list[dict[str, Any]] = []
@@ -166,7 +166,7 @@ class Orchestrator:
         roles = self.core.roles
         project_id = parent.project_id
         if by != "human" and roles.for_project(project_id) and not roles.can_take(project_id, self.core.agent_principal(), kind):
-            raise OrchestrationError(f"Агент не имеет права на задачи типа «{kind}»: подзадача не создана (FR-FLOW-006)", code="decomposition.rights")
+            raise OrchestrationError(f"Агент не имеет права на задачи типа «{kind}»: подзадача не создана", code="decomposition.rights")
         if to_human:
             return (None, "human", None)
         if not role_name:
@@ -175,7 +175,7 @@ class Orchestrator:
         if role is None:
             raise OrchestrationError(f"Роль «{role_name}» не загружена: установите фреймворк в область задачи", code="role.unknown")
         if by != "human" and not role.allows_task(kind):
-            raise OrchestrationError(f"Роль «{role_name}» не имеет права на задачи типа «{kind}»: назначение без права отклонено (FR-ROLE-005)", code="decomposition.rights")
+            raise OrchestrationError(f"Роль «{role_name}» не имеет права на задачи типа «{kind}»: назначение без права отклонено", code="decomposition.rights")
         return (role.name, role.principal_kind if role.principal_kind in ("human", "agent") else "agent", None)
 
     # --- назначение, сообщения ----------------------------------------------------------------------------------------

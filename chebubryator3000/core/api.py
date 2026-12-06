@@ -1,4 +1,4 @@
-"""CoreApi — единый контракт «ядро ↔ интерфейс» (FR-UI-004, ADR-0002) и его локальная реализация.
+"""CoreApi — единый контракт «ядро ↔ интерфейс» (FR-UI-004) и его локальная реализация.
 
 Команды внутрь: сообщение, ответ на вопрос, одобрение/отказ, отмена, коррекция, выбор сессии, задачи, фреймворки.
 События наружу: журнал сессии и живой поток (статус, текст, вызовы инструментов, вопросы, запросы одобрения,
@@ -6,7 +6,7 @@
 набор методов через HTTP к демону, поэтому интерфейс не знает, в процессе он или далеко (FR-UI-003).
 
 Субъект команд — владелец (человек): интерфейс действует от его имени, поэтому одобрения, смена режима и доверие
-к проекту проходят как решение человека, а агент из песочницы до этого API не дотягивается (I-05).
+к проекту проходят как решение человека, а агент из песочницы до этого API не дотягивается.
 """
 
 from __future__ import annotations
@@ -167,7 +167,7 @@ class CoreApi:
 
     async def history(self, session_id: str, *, after: int = 0, types: tuple[str, ...] | None = None, limit: int | None = None, raw: bool = False) -> list[dict[str, Any]]:
         """История сессии, которую показывает интерфейс при подключении (FR-UI-003: начатое в одном канале видно в
-        другом): действующие события — без отменённых откатами реплик; ``raw=True`` — журнал целиком (I-06)."""
+        другом): действующие события — без отменённых откатами реплик; ``raw=True`` — журнал целиком."""
         return [to_jsonable(event.to_dict()) for event in self._replay(session_id, after, types, limit, raw)]
 
     def _replay(self, session_id: str, after: int, types: tuple[str, ...] | None, limit: int | None, raw: bool) -> list[Any]:
@@ -584,7 +584,7 @@ class CoreApi:
 
     async def export(self, session_id: str = "", *, task_id: str = "") -> dict[str, Any]:
         """Журнал, ходы, запросы и трассы сессии или задачи одним пакетом — для отладки и приложений к отчёту
-        (FR-OBS-007). Внутри только то, что уже в журнале: секреты в него не попадают (I-17)."""
+        (FR-OBS-007). Внутри только то, что уже в журнале: секреты в него не попадают."""
         core = self.core
         if not session_id and not task_id:
             raise ValidationError("Нужна сессия или задача", code="export.target")
@@ -646,7 +646,7 @@ class CoreApi:
         return to_jsonable([project.to_dict() for project in self.core.projects.list()])
 
     async def secrets(self) -> list[str]:
-        """Только имена секретов: значения не покидают ядро (I-17)."""
+        """Только имена секретов: значения не покидают ядро."""
         return sorted(self.core.secrets.names())
 
     async def automaton_table(self) -> list[dict[str, Any]]:

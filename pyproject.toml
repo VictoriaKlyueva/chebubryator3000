@@ -9,16 +9,18 @@ description = "«chebubryator3000» — персональный ИИ-ассис
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Владелец проекта «chebubryator3000»" }]
-# Инфраструктурные зависимости — только те, что разрешены ADR-0014 / NFR-002.
+# Инфраструктурные зависимости — только инфраструктура (NFR-002): агенты без агентных библиотек.
 # Агентные фреймворки и SDK запрещены; проверка — tests/test_architecture.py.
 dependencies = [
     "PyYAML>=6.0",
     "jsonschema>=4.20",
     "aiohttp>=3.9",
+    # База часовых поясов: планировщик и календарь считают время по зоне владельца, а в Windows её нет в системе.
+    "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
-# Шлюз: LiteLLM Proxy — отдельный процесс (ADR-0012).
+# Шлюз: LiteLLM Proxy — отдельный процесс.
 gateway = ["litellm[proxy]>=1.40"]
 # Трассировка: ядро умеет экспортировать OTLP/JSON само; SDK — опция.
 otel = [

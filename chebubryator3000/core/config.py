@@ -21,11 +21,11 @@ ALIASES: tuple[str, ...] = ("fast", "standard", "strong", "reasoner", "embed")
 
 @dataclass
 class GatewayConfig:
-    """Единственный адрес моделей — адрес шлюза (I-01): без ``/v1``, клиент дописывает путь сам.
+    """Единственный адрес моделей — адрес шлюза: без ``/v1``, клиент дописывает путь сам.
 
     Режим ``litellm`` — отдельный процесс LiteLLM Proxy; режим ``direct`` — прямой OpenAI-совместимый режим пакета
-    шлюза без LiteLLM (FR-LLM-014, ADR-0027). В конфигурации нет ключей провайдеров: в прямом режиме хранится только
-    имя записи в ``.env`` шлюза (I-01).
+    шлюза без LiteLLM (FR-LLM-014). В конфигурации нет ключей провайдеров: в прямом режиме хранится только
+    имя записи в ``.env`` шлюза.
     """
 
     mode: str = "litellm"  # litellm | direct
@@ -88,7 +88,7 @@ class SandboxConfig:
     proxy_url: str = ""  # адрес allowlist-прокси внутри этой сети, например http://egress:3128
     allowlist: list[str] = field(default_factory=list)  # справочно: домены, разрешённые в ACL прокси
     allow_unsandboxed: bool = False  # явный флаг владельца; каждое применение — в аудит
-    host_tools: bool = False  # хост-брокер нативных инструментов (ADR-0015), по умолчанию выключен
+    host_tools: bool = False  # хост-брокер нативных инструментов, по умолчанию выключен
     cpus: float = 2.0
     memory: str = "2g"
     pids_limit: int = 256
@@ -123,7 +123,7 @@ class TelemetryConfig:
 
 @dataclass
 class WebConfig:
-    host: str = "127.0.0.1"  # по умолчанию только localhost (ADR-0016)
+    host: str = "127.0.0.1"  # по умолчанию только localhost
     port: int = 0  # 0 — первый свободный
     token: str = ""  # пусто — генерируется при первом запуске и хранится в endpoint.json
     open_browser: bool = False

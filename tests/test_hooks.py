@@ -17,8 +17,8 @@ from chebubryator3000.core.errors import HumanOnly, NotFound
 from chebubryator3000.core.events import Actor
 from chebubryator3000.core.gateway import ModelCatalog
 from chebubryator3000.core.gateway import mock as gw
-from chebubryator3000.core.hooks import hooks_from_file, journal_name, shell_command
-from chebubryator3000.core.sandbox import LocalRuntime
+from chebubryator3000.core.hooks import fingerprint, hooks_from_file, journal_name, shell_command
+from chebubryator3000.core.sandbox import LocalRuntime, sandbox_env
 from chebubryator3000.core.tasks import TaskStatus
 from chebubryator3000.core.tools.base import ToolContext
 from tests.support import async_test, write
@@ -31,12 +31,24 @@ ARGV = [sys.executable, str(SCRIPT)]
 AGENT = Actor("agent", "pr_main", "chebubryator3000")
 
 
-async def make(isolated_home: Any, *replies: dict[str, Any], hooks: dict[str, Any] | None = None) -> tuple[CoreServices, gw.MockGateway]:
+async def make(isolated_home: Any, *replies: dict[str, Any], hooks: dict[str, Any] | None = None, runtime: Any = None, profile: str = "") -> tuple[CoreServices, gw.MockGateway]:
     server = gw.MockGateway(embed_dim=32)
     url = await server.start()
     server.enqueue(*replies)
     data = {"gateway": {"url": url, "autostart": False, "retries": 0, "backoff_s": 0.0, "timeout_s": 30.0}, "hooks": hooks or {}}
-    return CoreServices.create(CoreConfig.from_dict(data, home=isolated_home), runtime=LocalRuntime(), catalog=ModelCatalog.from_dict(CATALOG)), server
+    if profile:
+        data["sandbox"] = {"shell_profile": profile}
+    return CoreServices.create(CoreConfig.from_dict(data, home=isolated_home), runtime=runtime or LocalRuntime(), catalog=ModelCatalog.from_dict(CATALOG)), server
+
+
+class EchoRuntime(LocalRuntime):
+    """Рантайм с bash внутри, как у WSL на хосте Windows: команду не исполняет, а печатает её собранной."""
+
+    def profile(self, requested: str) -> str:
+        return "bash" if requested == "pwsh" else requested
+
+    def build(self, spec: Any) -> tuple[list[str], Path | None, dict[str, str]]:
+        return [sys.executable, "-c", "import sys; print(sys.argv[1])", spec.command], spec.cwd, sandbox_env(spec.env, local=True, windows=self.windows)
 
 
 def context(core: CoreServices, workdir: Path, session: Any) -> ToolContext:
@@ -117,6 +129,45 @@ async def test_hook_command_runs_in_the_sandbox_and_gets_its_input_by_argument_a
         echoed = await core.hooks.run("tool.post", {"tool": "fs_read", "args": {"path": "a.txt"}}, context(core, workdir, session))
         path = echoed.results[0]["context"]
         assert path.startswith(".chebubryator3000/hooks/hook_") and path.endswith(".json")  # путь от корня рабочей области — одинаков на хосте и в контейнере
+    finally:
+        await finish(core, server)
+
+
+@async_test
+async def test_hook_command_is_quoted_for_the_shell_inside_the_sandbox(isolated_home, workdir):
+    """На хосте Windows с WSL внутри песочницы bash: команда хука собирается для него, а не для pwsh хоста
+    (FR-EXT-005, FR-SBX-010) — иначе блокирующий хук падает с кодом 2 и блокирует всё подряд."""
+    hooks = {"SessionStart": [{"argv": ["python", "hook's.py"]}]}
+    core, server = await make(isolated_home, hooks=hooks, runtime=EchoRuntime(), profile="pwsh")
+    try:
+        session = core.sessions.create(cwd=str(workdir), interface="cli", title="Диалог")
+        verdict = await core.hooks.run("session.start", {"prompt": "x"}, context(core, workdir, session))
+        composed = verdict.results[0]["context"]  # рантайм напечатал собранную команду
+        assert composed.startswith("'python' 'hook'\\''s.py' '.chebubryator3000/hooks/hook_") and composed.endswith(".json'") and "&" not in composed
+        assert await core.sandbox.command_profile() == "bash" and core.sandbox.shell_profile() == "pwsh"  # на хосте — pwsh, внутри — bash
+    finally:
+        await finish(core, server)
+    core, server = await make(isolated_home, hooks=hooks, profile="pwsh")
+    try:
+        session = core.sessions.create(cwd=str(workdir), interface="cli", title="Диалог")
+        verdict = await core.hooks.run("session.start", {"prompt": "x"}, context(core, workdir, session))
+        logged = core.db.query("SELECT command FROM exec_log")  # рантайм без замены: команда собрана для pwsh хоста
+        assert any(row["command"].startswith("& 'python' 'hook''s.py' ") for row in logged)
+    finally:
+        await finish(core, server)
+
+
+@async_test
+async def test_only_a_human_approves_project_hooks_through_the_admin_operation(isolated_home, workdir):
+    """Опасная операция передаёт субъекту службы, а не подставляет владельца: агент не одобряет хуки за человека (I-05)."""
+    from chebubryator3000.core.admin import call
+
+    core, server = await make(isolated_home)
+    try:
+        write(workdir / ".chebubryator3000" / "hooks.json", json.dumps({"hooks": {"Stop": [{"command": "echo stop"}]}}))
+        with pytest.raises(HumanOnly):
+            await call(core, "hook", "approve_project", {"root": str(workdir)}, actor=AGENT)
+        assert await call(core, "hook", "approve_project", {"root": str(workdir)}, actor=OWNER) == {"hash": fingerprint(workdir)}
     finally:
         await finish(core, server)
 

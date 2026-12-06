@@ -156,7 +156,7 @@ async def test_mcp_servers_are_checked_added_and_removed_without_a_restart(isola
                 await api.admin("mcp", operation, args)
             assert unknown.value.code == "mcp.server-not-found"
         dead = await api.admin("mcp", "test", {"server": {"name": "dead", "url": "http://127.0.0.1:9/mcp", "timeout_s": 3}})
-        assert dead["ok"] is False and dead["code"] == "mcp.timeout" and dead["duration_ms"] < 6000 and dead["auth_required"] is False  # неработающий адрес не ждёт полный лимит
+        assert dead["ok"] is False and dead["code"] in ("mcp.timeout", "mcp.transport") and dead["duration_ms"] < 6000 and dead["auth_required"] is False  # закрытый порт не ждёт полный лимит: на Windows — таймаут подключения, на Linux — отказ соединения
 
         assert await api.admin("mcp", "remove", {"name": "web"}) == {"removed": "web"} and [item["name"] for item in yaml.safe_load(isolated_home.config_file.read_text("utf-8"))["mcp"]] == ["local"]
         assert [spec.name for spec in core.mcp.owner_specs()] == ["local"] and [row["name"] for row in await api.admin("mcp", "describe")] == ["local"]

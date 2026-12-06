@@ -3,10 +3,10 @@ FR-CORE-014): сборка контекста → вызов модели → о
 проверка условия остановки. Без агентных библиотек (NFR-002): нативный tool calling по OpenAI-совместимому протоколу шлюза.
 
 Порядок внутри цикла:
-1. Контекст — проекция журнала (ADR-0003); при заполненности ≥ порога — ступенчатая компакция (FR-CTX-004).
+1. Контекст — проекция журнала; при заполненности ≥ порога — ступенчатая компакция (FR-CTX-004).
 2. Системный промпт компилируется из частей с границей кэша; каждый вызов несёт метаданные (FR-LLM-002).
 3. Вызов модели со стримингом: текст идёт интерфейсам по мере поступления (FR-CORE-003).
-4. Каждый вызов инструмента проходит цепочку «правила → (судья) → политика → песочница» (ADR-0011); ask — вопрос человеку.
+4. Каждый вызов инструмента проходит цепочку «правила → (судья) → политика → песочница»; ask — вопрос человеку.
 5. Read-only вызовы исполняются параллельно, записи — последовательно в порядке вызова (FR-CORE-008).
 6. Стоп-условия: финальный ответ, отмена, жёсткий бюджет, стоп-правила, Stop-гейт с ограниченными возвратами (FR-CORE-004).
 Каждое решение — событие журнала с точкой решений и решателем (FR-OBS-003).
@@ -174,7 +174,7 @@ class AgentLoop:
         before = self.core.runs.mark_interrupted()
         for run in self.core.runs.interrupted():
             if run.profile == PROCEDURE_PROFILE:
-                continue  # запрос процедуры живёт до её продолжения (ADR-0006)
+                continue  # запрос процедуры живёт до её продолжения
             try:
                 self.core.interactions.cancel_run(run.id, SYSTEM_ACTOR, reason=INTERRUPTED_REASON)
             except Exception:  # noqa: BLE001 - восстановление не должно падать из-за одного запроса
@@ -406,7 +406,7 @@ class AgentLoop:
         return (result.content.strip(), None) if problem is None else (expected, problem)
 
     async def _ready(self, request: RunRequest, session: Any, root: Path, ctx: ToolContext, trusted: bool, emit: Emitter) -> None:
-        """Blueprint проекта (ADR-0022): документы ``knowledge`` — в контекст хода; smoke-тест — до начала работы
+        """Blueprint проекта: документы ``knowledge`` — в контекст хода; smoke-тест — до начала работы
         (по задаче или по сессии). Падение останавливает ход до того, как агент что-либо изменил; в недоверенной
         папке команды проекта не исполняются."""
         core = self.core
@@ -567,7 +567,7 @@ class AgentLoop:
             return "answered"
         criteria = [criterion for criterion in core.tasks.criteria(task.id) if automatic(criterion.verifier)]
         if not criteria:
-            # автоматических проверок нет, процедуры с гейтом тоже: уговоры агента гейт не заменят — предложение уходит человеку (I-03)
+            # автоматических проверок нет, процедуры с гейтом тоже: уговоры агента гейт не заменят — предложение уходит человеку
             checks: list[dict[str, Any]] = []
             state.gate = {"kind": "stop_gate", "passed": False, "checks": checks, "reason": "no-criteria"}
             emit("gate", {"kind": "stop_gate", "task_id": task.id, "passed": False, "checks": checks, "reason": "no-criteria"}, SYSTEM_ACTOR)
@@ -676,11 +676,11 @@ class AgentLoop:
         return approved
 
     def _mode(self, session: Any, state: _State) -> str:
-        """Режим хода: режим сессии с потолками фреймворков, пониженный профилем агента (I-09)."""
+        """Режим хода: режим сессии с потолками фреймворков, пониженный профилем агента."""
         return mode_ceiling(self.core.effective_mode(session), state.profile.permission_mode if state.profile is not None else None)
 
     async def _authorize(self, call: Any, tool: Any, args: dict[str, Any], ctx: ToolContext, state: _State, emit: Emitter, session: Any) -> bool:
-        """Цепочка «правила → (судья) → политика → песочница» (ADR-0011); ask — вопрос человеку из любого интерфейса."""
+        """Цепочка «правила → (судья) → политика → песочница»; ask — вопрос человеку из любого интерфейса."""
         core = self.core
         request = core.registry.policy_request(call.name, args, ctx)
         sandbox_state = await core.sandbox.policy_state()
@@ -703,7 +703,7 @@ class AgentLoop:
         return True
 
     async def _ask_approval(self, call: Any, tool: Any, args: dict[str, Any], decision: PolicyDecision, ctx: ToolContext, state: _State, emit: Emitter, session: Any) -> bool:
-        """Одобрение привязано к хэшу аргументов и субъекту; даёт только человек, владелец — если решает политика (I-05)."""
+        """Одобрение привязано к хэшу аргументов и субъекту; даёт только человек, владелец — если решает политика."""
         core = self.core
         action = tool.action_for_hash(args)
         action_hash = stable_hash(action)
@@ -879,7 +879,7 @@ class AgentLoop:
             log.info("Задача не взята в работу", task=task.id, error=str(exc))
 
     def _block_task(self, task: Any, agent: Actor, session_id: str, reason: str, message: str) -> None:
-        """Жёсткий бюджет исчерпан: ход останавливается, задача переходит к человеку (FR-LLM-005, I-18)."""
+        """Жёсткий бюджет исчерпан: ход останавливается, задача переходит к человеку (FR-LLM-005)."""
         if task is None or task.hidden:
             return
         current = self.core.tasks.get(task.id) or task  # статус свежий: задача взята в работу уже после создания хода

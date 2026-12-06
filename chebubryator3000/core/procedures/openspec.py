@@ -1,5 +1,5 @@
 """OpenSpec — первый поддерживаемый формат «спецификации и задачи как файлы репозитория» (FR-FW-024, FR-FW-025, FR-FW-026,
-FR-FW-027, FR-TASK-013, FR-TASK-014; ADR-0024, ADR-0018).
+FR-FW-027, FR-TASK-013, FR-TASK-014).
 
 Раскладка в проекте::
 
@@ -615,7 +615,7 @@ class OpenSpecService:
 
     def tasks_complete(self, root: Path | str, name: str) -> dict[str, Any]:
         """Все пункты отмечены, и у каждого пункта с задачей ядра задача закрыта своим гейтом: ручная отметка в файле —
-        заявление, а не факт (I-03, FR-TASK-014)."""
+        заявление, а не факт (FR-TASK-014)."""
         change = read_change(root, name)
         remaining = [task.id for task in change.tasks if not task.done]
         open_items = {
@@ -757,7 +757,7 @@ def register_openspec_actions(registry: Any, core: Any) -> None:
             (ctx.run_id,),
         )
         if passed is None and not _gate_passed(core, ctx.task_id):
-            raise Chebubryator3000Error(f"Пункт {item} не отмечается: у задачи нет пройденной проверки (FR-TASK-014)", code="openspec.tick-unverified")
+            raise Chebubryator3000Error(f"Пункт {item} не отмечается: у задачи нет пройденной проверки", code="openspec.tick-unverified")
         return service.tick(ctx.root, change, item, actor=ctx.actor, verified_by=f"run:{ctx.run_id}")
 
     async def tasks_complete(ctx: ToolContext, args: dict[str, Any], _services: Any) -> dict[str, Any]:

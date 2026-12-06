@@ -1,5 +1,5 @@
 // Проекты и память (FR-UI-021, FR-ROLE-009, FR-MEM-003, FR-MEM-008): доверие папкам проекта, рабочая область и blueprint,
-// долговременная память, секреты коннекторов — только имена, значения не показываются (I-17).
+// долговременная память, секреты коннекторов — только имена, значения не показываются.
 import { admin, el, get, guard, head, kv, objectView, on, opButton, post, register, section, short, shown, state, table, when } from '../lib.js';
 
 const TYPES = [['about_user', 'о владельце'], ['feedback', 'обратная связь'], ['project', 'о проекте'], ['reference', 'справка'], ['episode', 'эпизод'], ['playbook', 'пункт playbook']];

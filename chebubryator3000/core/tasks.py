@@ -1,9 +1,9 @@
-"""Задача — центральная устойчивая сущность (ADR-0004): цель, критерии, исполнитель, статус, бюджет, история.
+"""Задача — центральная устойчивая сущность: цель, критерии, исполнитель, статус, бюджет, история.
 
 Жизненный цикл — по диаграмме состояний (diagrams/state-machines.drawio): Создана → Уточнена → Запланирована →
 Назначена → В работе → Предложена → (гейт) → Выполнена; непройденный гейт → Доработка (ограниченно) → Блокирована.
-«Выполнена» достижима только через пройденный терминальный гейт (I-03); переходы журналируются (FR-TASK-003).
-Критерии приёмки — в held-out копии: меняет только человек или процесс поправки с независимым проверяющим (I-04).
+«Выполнена» достижима только через пройденный терминальный гейт; переходы журналируются (FR-TASK-003).
+Критерии приёмки — в held-out копии: меняет только человек или процесс поправки с независимым проверяющим.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from chebubryator3000.core.storage.sqlite import Database
 from chebubryator3000.core.timeutil import now
 
 FREE_REQUEST = "free_request"
-STEP_TASK = "step"  # скрытая подзадача агентного шага процедуры (ADR-0019): не видна на доске и не держит родителя
+STEP_TASK = "step"  # скрытая подзадача агентного шага процедуры: не видна на доске и не держит родителя
 
 
 class TaskStatus(StrEnum):
@@ -175,7 +175,7 @@ class Criterion:
 
 @dataclass(slots=True)
 class ChangeSet:
-    """Предложение изменений: diff артефактов + отчёт; единица ревью и интеграции (ADR-0009)."""
+    """Предложение изменений: diff артефактов + отчёт; единица ревью и интеграции."""
 
     id: str
     task_id: str | None
@@ -432,7 +432,7 @@ class TaskService:
             pass  # своего свежего пройденного гейта у родителя нет — решение остаётся человеку
 
     def _require_passed_gate(self, task: Task, gate_result_id: str | None) -> dict[str, Any]:
-        """«Выполнена» — только через пройденный терминальный гейт не старше последнего предложения (I-03, FR-FLOW-004);
+        """«Выполнена» — только через пройденный терминальный гейт не старше последнего предложения (FR-FLOW-004);
         родитель с открытыми подзадачами не закрывается, даже если его собственный гейт пройден (FR-TASK-004)."""
         open_children = self.open_children(task.id)
         if open_children:
@@ -601,7 +601,7 @@ class TaskService:
         ]
 
     def set_criteria(self, task_id: str, criteria: list[dict[str, Any]], actor: Actor, *, session_id: str = "") -> list[Criterion]:
-        """Определить критерии приёмки. Повторное изменение — только человеку; агент проходит через поправку (I-04)."""
+        """Определить критерии приёмки. Повторное изменение — только человеку; агент проходит через поправку."""
         task = self.require(task_id)
         existing = self.criteria(task_id)
         if existing and actor.kind not in ("human", "system"):
@@ -632,7 +632,7 @@ class TaskService:
         return self.criteria(task_id)
 
     def propose_criteria_amendment(self, task_id: str, criteria: list[dict[str, Any]], actor: Actor, *, session_id: str = "") -> str:
-        """Агент предлагает поправку критериев; применить её может только независимый человек (ADR-0010)."""
+        """Агент предлагает поправку критериев; применить её может только независимый человек."""
         amendment_id = new_id("criterion")
         task = self.require(task_id)
         amendments = dict(task.meta.get("amendments") or {})

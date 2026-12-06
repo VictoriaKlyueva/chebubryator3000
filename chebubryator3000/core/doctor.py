@@ -22,7 +22,7 @@ from chebubryator3000.core.http import Http
 from chebubryator3000.core.paths import Home
 
 LEVELS = ("error", "warn", "info")
-SANDBOX_HINT = "Нужен рантайм песочницы: Docker Desktop, WSL2, podman или bwrap. Без рантайма команды и код агента не выполняются — отказ, а не запуск на хосте (I-02)."
+SANDBOX_HINT = "Нужен рантайм песочницы: Docker Desktop, WSL2, podman или bwrap. Без рантайма команды и код агента не выполняются — отказ, а не запуск на хосте."
 
 
 def _check(name: str, ok: bool, detail: str, *, hint: str = "", level: str = "error") -> dict[str, Any]:
@@ -78,7 +78,7 @@ async def gateway_checks(home: Home, config: CoreConfig, *, network: bool = True
 
 
 def sandbox_check(state: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Песочница: по состоянию работающего ядра, иначе — по наличию рантайма в PATH (I-02)."""
+    """Песочница: по состоянию работающего ядра, иначе — по наличию рантайма в PATH."""
     if state is not None:
         available = bool(state.get("sandbox_available"))
         return _check("песочница", available, f"{state.get('sandbox_level')}, изоляция {state.get('isolation')}" if available else "нет доступного рантайма", hint="" if available else SANDBOX_HINT)

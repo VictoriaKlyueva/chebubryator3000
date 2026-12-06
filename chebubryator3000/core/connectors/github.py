@@ -1,7 +1,7 @@
 """GitHub: issues, pull requests, ревью, Actions, файлы, публикация ветки (FR-AST-005, FR-TEAM-002).
 
 Чтение — инструментами агента через цепочку политики; запись (issue, PR, комментарий, слияние, публикация ветки) —
-только через аутбокс (ADR-0023). Аутентификация: токен из хранилища секретов (``GITHUB_TOKEN``), иначе переменная
+только через аутбокс. Аутентификация: токен из хранилища секретов (``GITHUB_TOKEN``), иначе переменная
 окружения, иначе — ``gh auth token``. Идемпотентность: повтор не создаёт дубль — PR ищется по ветке, issue, комментарий
 и коммит — по невидимой метке ключа в теле. Публикация ветки идёт через Git Data API из процесса ядра: песочнице не нужны
 ни сеть, ни токен. Входящие события (FR-AST-005): вебхук и опрос изменений репозитория — разобранное событие забирает
@@ -37,7 +37,7 @@ def _branch_ok(name: str) -> bool:
 
 def push_payload(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     """Файлы публикации читаются из рабочей области в момент предложения (FR-TEAM-002): человек и журнал видят, что уйдёт.
-    Секреты, не-текст и слишком большие файлы не публикуются (I-17)."""
+    Секреты, не-текст и слишком большие файлы не публикуются."""
     files: list[dict[str, Any]] = []
     total = 0
     for raw in args.get("files") or []:
@@ -46,7 +46,7 @@ def push_payload(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         if Path(relative).is_absolute() or not path.is_file():
             raise ConnectorError(f"Файл публикации «{raw}» не найден в рабочей области", code="connector.payload")
         if secret_tier(path.name):
-            raise ConnectorError(f"«{relative}» похож на файл с секретом: через коннектор он не публикуется (I-17)", code="connector.payload")
+            raise ConnectorError(f"«{relative}» похож на файл с секретом: через коннектор он не публикуется", code="connector.payload")
         data = path.read_bytes()
         total += len(data)
         if b"\x00" in data or len(data) > PUSH_FILE_LIMIT or total > PUSH_TOTAL_LIMIT:

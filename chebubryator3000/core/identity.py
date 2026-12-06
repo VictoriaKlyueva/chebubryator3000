@@ -1,4 +1,4 @@
-"""Идентичность и организация: субъекты, проекты, роли, привязки, профили агентов (ADR-0008).
+"""Идентичность и организация: субъекты, проекты, роли, привязки, профили агентов.
 
 Системный уровень — виды субъекта: ``human`` и ``agent`` (не класс Role). Возможности, доступные только человеку,
 зашиты в ядре и не переопределяются фреймворком. Проектный уровень — роли (RBAC): права, права на задачи и шаги,
@@ -29,7 +29,7 @@ OWNER_ONLY: tuple[str, ...] = (
     "delete_audit",
 )
 
-# Возможности, доступные только человеку (FR-ROLE-002, I-05). Агент не получает их ни через роль, ни через фреймворк.
+# Возможности, доступные только человеку (FR-ROLE-002). Агент не получает их ни через роль, ни через фреймворк.
 HUMAN_ONLY: tuple[str, ...] = (
     "approve_human_gate",
     "raise_autonomy",
@@ -77,7 +77,7 @@ class Principal:
         """Гейт человеческой возможности: агент отклоняется политикой, часть возможностей — только владельцу."""
         if not self.is_human:
             raise HumanOnly(
-                f"«{capability}» — возможность, доступная только человеку (I-05)",
+                f"«{capability}» — возможность, доступная только человеку",
                 code="policy.human-only",
                 details={"capability": capability},
             )
@@ -426,14 +426,14 @@ class RoleService:
         return [role for name in dict.fromkeys(names) if (role := self.get(project_id, name)) is not None]
 
     def can_take(self, project_id: str | None, principal: Principal, task_kind: str, *, step: str | None = None) -> bool:
-        """Право на задачу (и шаг): ядро отклоняет назначение без права (FR-ROLE-005, I-10)."""
+        """Право на задачу (и шаг): ядро отклоняет назначение без права (FR-ROLE-005)."""
         roles = self.roles_of(project_id, principal)
         if not roles:
             return principal.is_owner or principal.is_human
         return any(r.allows_task(task_kind) and (step is None or r.allows_step(step)) for r in roles)
 
     def independent_reviewer(self, project_id: str | None, author: Principal, reviewer: Principal) -> bool:
-        """Разделение обязанностей: исполнитель и проверяющий — разные субъекты разных ролей (I-11, FR-ROLE-006)."""
+        """Разделение обязанностей: исполнитель и проверяющий — разные субъекты разных ролей (FR-ROLE-006)."""
         if author.id == reviewer.id:
             return False
         author_roles = {r.name for r in self.roles_of(project_id, author)}

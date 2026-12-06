@@ -1,4 +1,4 @@
-"""GatewayClient — единственный выход к моделям (I-01, FR-LLM-001, FR-LLM-007): клиентов API провайдеров и агентных
+"""GatewayClient — единственный выход к моделям (FR-LLM-001, FR-LLM-007): клиентов API провайдеров и агентных
 фреймворков в коде ядра нет — это проверяют tests/test_architecture.py (NFR-002); чужие реализации не заимствуются —
 только идеи и контракты (NFR-013).
 
@@ -7,7 +7,7 @@
 бюджетом, учитывается в расходе и пишется в журнал вызовов с ``trace_id`` (FR-LLM-002, FR-LLM-003, FR-LLM-004,
 FR-LLM-005, FR-LLM-006).
 
-Два режима (ADR-0027). ``litellm``: запрос уходит процессу LiteLLM Proxy, тот маршрутизирует алиас и знает все
+Два режима. ``litellm``: запрос уходит процессу LiteLLM Proxy, тот маршрутизирует алиас и знает все
 протоколы. ``direct`` — без LiteLLM (FR-LLM-014): пакет шлюза сам идёт на ``<адрес>/v1/…`` API провайдера, алиас
 раскрывается каталогом в имя модели без префикса провайдера, ключ провайдера читается из ``.env`` шлюза в память
 процесса — не в окружение. Проверка связи из интерфейса — ``check()`` (адрес и ключ) и ``test()`` (настоящий вызов
@@ -41,6 +41,7 @@ from chebubryator3000.core.telemetry.traces import SpanKind
 log = get_logger("gateway.client")
 
 _RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+OUTPUT_CEILING = 32_768  # выше этого лимит вывода не поднимается, даже когда модель уложила весь лимит в рассуждения
 MODES = ("litellm", "direct")
 HEALTH_TTL_S = 15.0  # снимок состояния живёт так долго: дашборд спрашивает его при каждом обновлении
 HINTS = {  # что значит ответ провайдера — подсказка владельцу в сообщении об ошибке (FR-LLM-015)
@@ -167,7 +168,7 @@ class GatewayClient:
 
     def api_key(self, key_env: str = "") -> str:
         """Ключ заголовка Authorization: шлюзу — его собственный ключ, провайдеру — ключ провайдера из записи ``key_env``.
-        Значение живёт только в ``.env`` шлюза и в памяти процесса; наружу его выдаёт только заголовок запроса (I-01, I-17)."""
+        Значение живёт только в ``.env`` шлюза и в памяти процесса; наружу его выдаёт только заголовок запроса."""
         if self.direct:
             return self.keys.get(key_env or self.config.api_key_env) if self.keys is not None else ""
         if self.config.api_key:
@@ -353,25 +354,40 @@ class GatewayClient:
         max_retries: int = 2,
         temperature: float | None = None,
     ) -> tuple[Any, list[Usage]]:
-        """Типизированный выход шага «модель» (FR-CORE-022): объект по JSON Schema; невалидный выход — ограниченный повтор."""
+        """Типизированный выход шага «модель» (FR-CORE-022): объект по JSON Schema; невалидный выход — ограниченный повтор.
+
+        Рассуждающая модель может уложить весь лимит вывода в рассуждения и вернуть пустой текст: тогда повтор идёт
+        с удвоенным лимитом и прямой просьбой не рассуждать. Провайдер, не принимающий поднятый лимит, получает
+        следующий запрос в обычном."""
         import jsonschema
 
         attempts: list[Usage] = []
         current = list(messages)
         last_problem = "нет ответа"
+        budget: int | None = None
         for attempt in range(max_retries + 1):
-            result = await self.chat(
-                current,
-                alias=alias,
-                meta=meta,
-                purpose=purpose,
-                temperature=temperature,
-                response_schema=schema,
-                schema_name=schema.get("title") or "result",
-            )
+            try:
+                result = await self.chat(
+                    current,
+                    alias=alias,
+                    meta=meta,
+                    purpose=purpose,
+                    temperature=temperature,
+                    max_tokens=budget,
+                    response_schema=schema,
+                    schema_name=schema.get("title") or "result",
+                )
+            except GatewayError as exc:
+                if budget is None or attempt >= max_retries:
+                    raise
+                budget = None  # провайдер не принимает поднятый лимит — дальше в обычном
+                last_problem = f"провайдер не принял поднятый лимит вывода: {self.scrub(str(exc))}"
+                current = current + [{"role": "user", "content": "Верни JSON по схеме без пояснений."}]
+                continue
             attempts.append(result.usage)
             self.last_model = result.model
             candidate, problem = _parse_json(result.content)
+            spent_on_reasoning = not result.content.strip() and result.finish_reason == "length"
             if candidate is None:
                 last_problem = problem
             else:
@@ -381,13 +397,12 @@ class GatewayClient:
                     return candidate, attempts
                 last_problem = "; ".join(f"{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in errors[:5])
             if attempt < max_retries:
-                current = current + [
-                    {"role": "assistant", "content": result.content},
-                    {
-                        "role": "user",
-                        "content": f"Ответ не прошёл проверку схемы: {last_problem}. Верни исправленный JSON, соответствующий схеме, без пояснений.",
-                    },
-                ]
+                if spent_on_reasoning:
+                    budget = min((budget or self.catalog.profile(self.resolve_alias(alias)).max_output) * 2, OUTPUT_CEILING)
+                    feedback = "Ответ пустой: весь лимит вывода ушёл на рассуждения. Не рассуждай — сразу верни готовый JSON по схеме, компактно и без пояснений."
+                else:
+                    feedback = f"Ответ не прошёл проверку схемы: {last_problem}. Верни исправленный JSON, соответствующий схеме, без пояснений."
+                current = current + [{"role": "assistant", "content": result.content}, {"role": "user", "content": feedback}]
         raise GatewayError(f"Модель не дала валидный JSON после {max_retries + 1} попыток: {last_problem}", code="gateway.invalid_output", details={"usages": [u.to_dict() for u in attempts]})
 
     async def embed(self, texts: list[str], *, alias: str = "embed", meta: CallMeta | None = None) -> list[list[float]]:
@@ -793,7 +808,10 @@ async def probe(http: Http, url: str, key: str, *, timeout_s: float = 10.0, hint
         else:
             result["detail"] = clean(hints(resp.status, resp.text())) if hints is not None else _plain_detail(resp.status, resp.text(), key)
     except Exception as exc:  # noqa: BLE001 - транспортный сбой — тоже ответ владельцу, а не падение
-        result["detail"] = f"адрес {host} не отвечает: {clean(str(exc)).replace(base, f'http://{host}')[:200]}"
+        text = clean(str(exc)).replace(base, f"http://{host}")
+        text = re.sub(rf"{re.escape(host)}:\d+", host, text)  # адрес показан без порта — и с путём, и парой «хост, порт»
+        text = re.sub(rf"\('{re.escape(host)}',\s*\d+\)", host, text)
+        result["detail"] = f"адрес {host} не отвечает: {text[:200]}"
     result["latency_ms"] = int((time.monotonic() - started) * 1000)
     return result
 

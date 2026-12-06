@@ -1,4 +1,4 @@
-// Разработка (FR-OBS-009, FR-UI-018, FR-UI-021, ADR-0022, ADR-0023, ADR-0024, ADR-0025): оценка качества (eval), blueprint окружения, процедуры, OpenSpec,
+// Разработка (FR-OBS-009, FR-UI-018, FR-UI-021): оценка качества (eval), blueprint окружения, процедуры, OpenSpec,
 // аутбокс внешних записей, коннекторы и субъекты. Списки — здесь; остальное — формы операций по манифесту.
 import { admin, el, head, objectView, opButton, opToolbar, register, section, short, table, tabs, when } from '../lib.js';
 
@@ -57,7 +57,7 @@ async function evaluation(box) {
 
 async function blueprint(box) {
   const tools = el('div', { class: 'row' }, ctx.root, opButton('blueprint', 'show', 'blueprint', () => ({ root: folder() })), opButton('blueprint', 'check', 'проверить готовность', () => ({ root: folder() })), opButton('blueprint', 'maintain', 'maintenance', () => ({ root: folder() })), opButton('blueprint', 'knowledge', 'что знает о проекте', () => ({ root: folder() })));
-  box.replaceChildren(el('p', { class: 'muted', text: 'Blueprint — declare → initialize → verify: что нужно проекту до работы агента (ADR-0022). Проверка идёт в песочнице и ничего не меняет; maintenance — обновляет окружение командой проекта.' }), tools);
+  box.replaceChildren(el('p', { class: 'muted', text: 'Blueprint — declare → initialize → verify: что нужно проекту до работы агента. Проверка идёт в песочнице и ничего не меняет; maintenance — обновляет окружение командой проекта.' }), tools);
 }
 
 async function procedure(box) {
@@ -73,7 +73,7 @@ async function openspec(box) {
   const tools = el('div', { class: 'row' }, ctx.root, name,
     opButton('openspec', 'validate', 'проверить', base), opButton('openspec', 'index', 'индексировать', base), opButton('openspec', 'trace', 'след', base),
     opButton('openspec', 'complete', 'все ли задачи завершены', base), opButton('openspec', 'tick', 'отметить пункт', base), opButton('openspec', 'sync_tasks', 'создать задачи', base), opButton('openspec', 'resync', 'пересинхронизировать', base), opButton('openspec', 'archive', 'в архив', base));
-  box.replaceChildren(el('p', { class: 'muted', text: 'OpenSpec: спецификации и задачи как файлы репозитория — требование → задача → ход → гейт (ADR-0024).' }), tools);
+  box.replaceChildren(el('p', { class: 'muted', text: 'OpenSpec: спецификации и задачи как файлы репозитория — требование → задача → ход → гейт.' }), tools);
 }
 
 async function outbox(box) {
@@ -89,7 +89,7 @@ async function outbox(box) {
     });
     wrap.replaceChildren(rows.length ? el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, titles.map(([, title]) => el('th', { text: title })).concat(el('th', { text: 'действия' })))), body) : el('div', { class: 'empty', text: 'очередь пуста' }));
   };
-  box.replaceChildren(el('div', { class: 'row' }, status, opButton('outbox', 'flush', 'отправить всё готовое')), el('p', { class: 'muted', text: 'Внешние записи (PR, задачи трекеров, календари) уходят только через аутбокс — после одобрения человеком и гейта (ADR-0023).' }), section('Очередь', wrap));
+  box.replaceChildren(el('div', { class: 'row' }, status, opButton('outbox', 'flush', 'отправить всё готовое')), el('p', { class: 'muted', text: 'Внешние записи (PR, задачи трекеров, календари) уходят только через аутбокс — после одобрения человеком и гейта.' }), section('Очередь', wrap));
   await load();
 }
 

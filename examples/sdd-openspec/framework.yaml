@@ -50,7 +50,7 @@ parameters:
     min: 1
     max: 5
 
-# ---- агентность и контроль (ADR-0001) -------------------------------------------------------------------------------
+# ---- агентность и контроль -------------------------------------------------------------------------------
 agency:
   default_level: L4              # в процедурах есть шаги «агент»; путь между ними ведёт код
   decomposition: template        # задачи берутся из tasks.md, модель их не придумывает
@@ -72,7 +72,7 @@ resources:
   profiles: [engineer, reviewer]
   connectors: [jira, confluence, github]
 
-# ---- роли (ADR-0008) -----------------------------------------------------------------------------------------------
+# ---- роли -----------------------------------------------------------------------------------------------
 roles:
   author:
     principal: human
@@ -89,7 +89,7 @@ roles:
     principal: agent
     profile: reviewer
     may: [review_change]
-    separation_from: [engineer]     # исполнитель ≠ проверяющий (инварианта I-11)
+    separation_from: [engineer]     # исполнитель ≠ проверяющий — разделение обязанностей
 
 # ---- типы задачи ----------------------------------------------------------------------------------------------------
 task_kinds:
@@ -102,7 +102,7 @@ task_kinds:
     procedure: sdd-task
     assign: {implement: engineer}
 
-# ---- валидаторы и решатели (ADR-0018, ADR-0021) ---------------------------------------------------------------------
+# ---- валидаторы и решатели ---------------------------------------------------------------------
 validators:
   openspec_strict:
     type: action
@@ -165,7 +165,7 @@ schemas:
     required: [verifiable, unambiguous, testable, scoped]
     additionalProperties: false
 
-# ---- процедуры (ADR-0006) ------------------------------------------------------------------------------------------
+# ---- процедуры ------------------------------------------------------------------------------------------
 procedures:
   sdd-change:
     inputs: [change]
@@ -232,7 +232,7 @@ procedures:
       implement:
         kind: fanout
         over: "sorted(plan_tasks.tasks)"
-        task_of: "plan_tasks.tasks"   # каждый пункт — настоящая задача ядра: закрывается своим терминальным гейтом (I-03)
+        task_of: "plan_tasks.tasks"   # каждый пункт — настоящая задача ядра: закрывается своим терминальным гейтом
         parallel: "${max_parallel_tasks}"
         isolation: copy
         procedure: sdd-task
@@ -354,7 +354,7 @@ hooks:
   - {"on": gate.failed, after: 2, notify: [web], include: [report], text: "Гейт «{node}» не пройден в задаче «{task}»: {report}"}
   - {"on": node.approve_change.approved, outbox: {connector: jira, action: comment, args: {issue: "{steps.create_epic.key}"}, text: "Изменение «{change}» принято человеком"}}
 
-# ---- правила (ADR-0007) --------------------------------------------------------------------------------------------
+# ---- правила --------------------------------------------------------------------------------------------
 rules:
   - kind: instruction
     scope: task_kind

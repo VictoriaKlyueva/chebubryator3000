@@ -1,15 +1,15 @@
-"""Движок политики разрешений: правила → (судья) → политика → песочница (ADR-0011, ADR-0023).
+"""Движок политики разрешений: правила → (судья) → политика → песочница.
 
 Решение детерминировано и объяснимо (FR-UI-016): каждое основание — код, текст, правило и его источник.
 Проверки идут от непреложного к настраиваемому; итог — самый строгий эффект среди всех оснований:
 
 1. Возможности только для человека (``human_only``): агент отклоняется (FR-ROLE-002).
-2. Секреты: чтение и правка файлов-секретов запрещены (I-17); неоднозначные имена — вопрос человеку.
+2. Секреты: чтение и правка файлов-секретов запрещены; неоднозначные имена — вопрос человеку.
    Пути вне рабочей области; потолки профиля агента — разрешённые пути и домены (FR-ROLE-016).
-3. ``deny`` правил всех областей не перекрывается ничем (I-09); инструмент вне набора профиля и фреймворков закрыт.
-4. Хост-брокер: явное правило ``host_tool`` + изоляция ``full`` + одобрение владельца; иначе запрет (ADR-0015).
+3. ``deny`` правил всех областей не перекрывается ничем; инструмент вне набора профиля и фреймворков закрыт.
+4. Хост-брокер: явное правило ``host_tool`` + изоляция ``full`` + одобрение владельца; иначе запрет.
 5. Режим «план»: правки и shell запрещены политикой, а не промптом (FR-CORE-015).
-6. Песочница: требуется и недоступна — отказ «закрыто» (I-02); ``none`` — только по флагу владельца (FR-SBX-006).
+6. Песочница: требуется и недоступна — отказ «закрыто»; ``none`` — только по флагу владельца (FR-SBX-006).
 7. ``ask`` / ``allow`` правил с потолками: нижние области только ужесточают (FR-ROLE-008, FR-FW-005).
 8. Класс риска: ``destroy`` — всегда человек; ``UNKNOWN`` — по умолчанию спрашивают (FR-ROLE-014, FR-ROLE-018).
 9. Разрешение «на сессию», выданное человеком (FR-UI-005), — кроме неперекрываемых вопросов.
@@ -69,7 +69,7 @@ class PolicyContext:
     """Обстановка вызова: сессия, режим, правила областей, состояние песочницы и идентификаторы хода.
 
     ``ceilings`` — потолки действующих фреймворков (режим, изоляция, сеть, порог подтверждений): они только
-    ужесточают, что бы ни говорил конфиг владельца или сессия (I-09)."""
+    ужесточают, что бы ни говорил конфиг владельца или сессия."""
 
     session_id: str
     workspace: Path
@@ -123,7 +123,7 @@ def resolve_effect(matched: Sequence[PermissionRule]) -> tuple[str, PermissionRu
 
 
 def stricter(*effects: str) -> str:
-    """Самый строгий из эффектов (ансамбль проверок — максимум строгости, ADR-0023); без оснований — ``allow``."""
+    """Самый строгий из эффектов (ансамбль проверок — максимум строгости); без оснований — ``allow``."""
     return max(effects, key=lambda e: STRICTNESS.get(e, STRICTNESS[DENY]), default=ALLOW)
 
 
@@ -160,19 +160,19 @@ class PolicyEngine:
 
         # 1. Возможности только для человека
         if request.human_only and request.actor_kind != "human":
-            add(DENY, "policy.human-only", f"«{request.tool}» — возможность, доступная только человеку (I-05)", next_step="Агент не может выполнить это действие: обратитесь к человеку")
+            add(DENY, "policy.human-only", f"«{request.tool}» — возможность, доступная только человеку", next_step="Агент не может выполнить это действие: обратитесь к человеку")
         # 2. Секреты и пути вне рабочей области
         ceilings = ctx.ceilings or {}
         network = bool(request.aspects.domains) or request.risk_class == RiskClass.EXTERNAL
         if ceilings.get("network") == NONE and network:
-            add(DENY, "ceiling.network", "Сеть закрыта фреймворком сессии: исходящие вызовы запрещены (I-09)", next_step="Внешние системы доступны только шагами процедуры через аутбокс")
+            add(DENY, "ceiling.network", "Сеть закрыта фреймворком сессии: исходящие вызовы запрещены", next_step="Внешние системы доступны только шагами процедуры через аутбокс")
         tiers = [tier for tier in (secret_tier(p) for p in request.aspects.paths) if tier]
         if request.aspects.command:
             command_tier = secret_tier_in_text(request.aspects.command)
             if command_tier:
                 tiers.append(command_tier)
         if "deny" in tiers:
-            add(DENY, "policy.secrets", "Файл с секретами: чтение и правка агентом запрещены (I-17)", next_step="Не читайте секреты: ключи передаются инструментам коннекторов, а не модели")
+            add(DENY, "policy.secrets", "Файл с секретами: чтение и правка агентом запрещены", next_step="Не читайте секреты: ключи передаются инструментам коннекторов, а не модели")
         elif "ask" in tiers:
             add(ASK, "policy.secrets-ambiguous", "Команда или путь похожи на файл с учётными данными — нужно подтверждение человека")
         outside = [p for p in request.aspects.paths if not self._allowed_path(p, ctx)]
@@ -182,7 +182,7 @@ class PolicyEngine:
         for raw in request.aspects.paths:
             verdict = path_ceiling(ceilings.get("paths") or {}, str(self._absolute(raw, ctx)), ctx.workspace, write=effect_of != Effect.READ)
             if verdict:
-                add(DENY, "profile.path", f"{verdict} (I-09)", next_step="Профиль агента ограничивает рабочую область: работайте в разрешённых папках")
+                add(DENY, "profile.path", f"{verdict}", next_step="Профиль агента ограничивает рабочую область: работайте в разрешённых папках")
                 break
         if network:
             closed, opened = ceilings.get("network_deny") or [], ceilings.get("network_allow")
@@ -193,23 +193,23 @@ class PolicyEngine:
         # 3. Запреты правил и потолок набора инструментов (профиль агента, ресурсы фреймворков)
         ceiling_tools = ceilings.get("tools") or {}
         if (bool(ceiling_tools.get("deny")) and matches_tool(ceiling_tools["deny"], request)) or not matches_tool(ceiling_tools.get("allow"), request):
-            add(DENY, "ceiling.tool", f"Инструмент «{request.tool}» не входит в набор, разрешённый профилем агента и фреймворками сессии (I-09)", next_step="Работайте инструментами из предложенного списка")
+            add(DENY, "ceiling.tool", f"Инструмент «{request.tool}» не входит в набор, разрешённый профилем агента и фреймворками сессии", next_step="Работайте инструментами из предложенного списка")
         matched = [r for r in (*self.builtin_rules, *self.rules(ctx)) if rule_matches(r, request, ctx.workspace)]
         for rule in sorted((r for r in matched if r.effect == DENY), key=_rule_order):
             add(DENY, "rule.deny", f"Правило {_rule_title(rule)}: {describe(rule)}", rule=rule, source=rule.source)
         if any(r["effect"] == DENY for r in reasons):
             return self._finish(request, ctx, reasons, effect_of, level)
 
-        # 4. Хост-брокер (ADR-0015)
+        # 4. Хост-брокер
         if request.host:
             if not self.host_tools:
-                add(DENY, "host.disabled", "Хост-брокер выключен (ADR-0015): инструмент исполняется только в песочнице")
+                add(DENY, "host.disabled", "Хост-брокер выключен: инструмент исполняется только в песочнице")
             elif EFFECT_ORDER.get(effect_of, 0) < EFFECT_ORDER[Effect.MODIFY]:
-                add(DENY, "host.effect", "Хост-инструмент должен объявлять эффект не ниже «изменение» (ADR-0015)")
+                add(DENY, "host.effect", "Хост-инструмент должен объявлять эффект не ниже «изменение»")
             elif not any(r.host_tool for r in matched):
                 add(DENY, "host.no-rule", "Нет явного правила host_tool для этого инструмента: на хосте оно не исполняется")
             elif ctx.isolation != FULL:
-                add(DENY, "host.isolation", "Для исполнения на хосте нужен профиль изоляции full (ADR-0015)")
+                add(DENY, "host.isolation", "Для исполнения на хосте нужен профиль изоляции full")
             else:
                 add(ASK, "host.broker", "Исполнение на хосте вне песочницы: нужно одобрение владельца; каждое выполнение пишется в аудит", approver="owner", grantable=False)
             return self._finish(request, ctx, reasons, effect_of, level)
@@ -220,32 +220,32 @@ class PolicyEngine:
         if ceiling_mode in (MODE_PLAN, MODE_AUTOMATON) and (ctx.mode not in (MODE_PLAN, MODE_AUTOMATON) or (ceiling_mode == MODE_PLAN and ctx.mode == MODE_AUTOMATON)):
             mode = ceiling_mode
         if mode == MODE_PLAN and EFFECT_ORDER.get(effect_of, 0) > EFFECT_ORDER[Effect.READ]:
-            add(DENY, "plan.mode", "В режиме «план» правки и команды запрещены политикой (FR-CORE-015)", next_step="Предложите план на одобрение человека; режим сессии меняет человек")
+            add(DENY, "plan.mode", "В режиме «план» правки и команды запрещены политикой", next_step="Предложите план на одобрение человека; режим сессии меняет человек")
         if mode == MODE_AUTOMATON:
-            add(DENY, "automaton.no-tools", "Эталонный диалоговый автомат работает без инструментов (FR-UI-011)")
+            add(DENY, "automaton.no-tools", "Эталонный диалоговый автомат работает без инструментов")
         if any(r["effect"] == DENY for r in reasons):
             return self._finish(request, ctx, reasons, effect_of, level)
 
-        # 6. Песочница (I-02); потолок изоляции от фреймворка — только строже
+        # 6. Песочница; потолок изоляции от фреймворка — только строже
         isolation = ctx.isolation
         ceiling_isolation = str(ceilings.get("isolation") or ceilings.get("sandbox") or "")
         if ceiling_isolation in ISOLATION_STRICTNESS and ISOLATION_STRICTNESS[ceiling_isolation] < ISOLATION_STRICTNESS.get(ctx.isolation, len(ISOLATION_STRICTNESS)):
             isolation = ceiling_isolation
-            add(ALLOW, "ceiling.isolation", f"Потолок фреймворка: изоляция «{isolation}» — строже, чем у песочницы (I-09)")
+            add(ALLOW, "ceiling.isolation", f"Потолок фреймворка: изоляция «{isolation}» — строже, чем у песочницы")
         if isolation == READ_ONLY and effect_of != Effect.READ:
-            add(DENY, "sandbox.read-only", "Профиль изоляции read-only: запись запрещена (FR-SBX-002)")
+            add(DENY, "sandbox.read-only", "Профиль изоляции read-only: запись запрещена")
         elif request.sandbox_required:
             if ctx.sandbox_level == NONE:
                 if ctx.sandbox_available:
-                    add(ALLOW, "sandbox.disabled-by-owner", "Песочница отключена владельцем для отладки (FR-SBX-006): предупреждение в журнале и запись в аудите", warning=True)
+                    add(ALLOW, "sandbox.disabled-by-owner", "Песочница отключена владельцем для отладки: предупреждение в журнале и запись в аудите", warning=True)
                 else:
-                    add(DENY, "sandbox.unavailable", "Песочница недоступна: команда не выполняется (fail-closed, I-02)", next_step="Запустите Docker Desktop / WSL2 или включите режим «ВМ»")
+                    add(DENY, "sandbox.unavailable", "Песочница недоступна: команда не выполняется (fail-closed)", next_step="Запустите Docker Desktop / WSL2 или включите режим «ВМ»")
             elif not ctx.sandbox_available:
-                add(DENY, "sandbox.unavailable", "Песочница недоступна: команда не выполняется (fail-closed, I-02)", next_step="Запустите Docker Desktop / WSL2 или включите режим «ВМ»")
+                add(DENY, "sandbox.unavailable", "Песочница недоступна: команда не выполняется (fail-closed)", next_step="Запустите Docker Desktop / WSL2 или включите режим «ВМ»")
             elif isolation == FULL and effect_of != Effect.READ:
-                add(ASK, "sandbox.full", "Профиль изоляции full: песочница не ограничивает запись, нужно подтверждение человека (FR-SBX-002)")
+                add(ASK, "sandbox.full", "Профиль изоляции full: песочница не ограничивает запись, нужно подтверждение человека")
         elif isolation == FULL and effect_of != Effect.READ:
-            add(ASK, "sandbox.full", "Профиль изоляции full: песочница не ограничивает запись, нужно подтверждение человека (FR-SBX-002)")
+            add(ASK, "sandbox.full", "Профиль изоляции full: песочница не ограничивает запись, нужно подтверждение человека")
         if any(r["effect"] == DENY for r in reasons):
             return self._finish(request, ctx, reasons, effect_of, level)
 
@@ -254,11 +254,11 @@ class PolicyEngine:
         if winner is not None:
             add(winner.effect, f"rule.{winner.effect}", f"Правило {_rule_title(winner)}: {describe(winner)}", rule=winner, source=winner.source)
         if ceiling_rule is not None and STRICTNESS[ceiling_rule.effect] > STRICTNESS[winner.effect if winner else ALLOW]:
-            add(ceiling_rule.effect, "rule.ceiling", f"Потолок правилом {_rule_title(ceiling_rule)}: нижние области только ужесточают (I-09)", rule=ceiling_rule, source=ceiling_rule.source)
+            add(ceiling_rule.effect, "rule.ceiling", f"Потолок правилом {_rule_title(ceiling_rule)}: нижние области только ужесточают", rule=ceiling_rule, source=ceiling_rule.source)
 
         # 8. Класс риска
         if effect_of == Effect.DESTROY or request.risk_class == RiskClass.IRREVERSIBLE:
-            add(ASK, "risk.destroy", "Эффект «уничтожение»: необратимые действия всегда согласуются с человеком (FR-ROLE-018)", grantable=False)
+            add(ASK, "risk.destroy", "Эффект «уничтожение»: необратимые действия всегда согласуются с человеком", grantable=False)
         elif winner is None or winner.effect != ALLOW:  # явное «разрешено» важнее общего порога; destroy — выше
             threshold = "never" if ctx.mode == MODE_AUTO else self.config.confirm_above
             ceiling_threshold = str(ceilings.get("confirm_above") or "")
@@ -267,7 +267,7 @@ class PolicyEngine:
             if ceilings.get("approval") == "ask-risky" and THRESHOLD_STRICTNESS.get(threshold, 0) > THRESHOLD_STRICTNESS["medium"] and ctx.mode != MODE_AUTO:
                 threshold = "medium"
             if confirm_required(level, threshold, unknown_confirm=self.config.unknown_confirm):
-                add(ASK, "risk.level", f"Класс риска {LEVEL_NAMES.get(level, 'unknown')} выше порога «{threshold}»: нужно подтверждение человека (FR-ROLE-014)")
+                add(ASK, "risk.level", f"Класс риска {LEVEL_NAMES.get(level, 'unknown')} выше порога «{threshold}»: нужно подтверждение человека")
 
         # 9. Разрешение «на сессию» — ответ человека на тот же вопрос: заменяет снимаемые основания ask
         final = stricter(*(r["effect"] for r in reasons))
@@ -277,7 +277,7 @@ class PolicyEngine:
             found = self.grants.matches(ctx.session_id, request.tool, request.matcher_key())
             if found is not None and found.kind == "human":
                 reasons = [r for r in reasons if r["effect"] != ASK]
-                add(ALLOW, "grant.session", "Разрешено человеком «на сессию» для этого инструмента и действия (FR-UI-005)", grantor=found.to_dict())
+                add(ALLOW, "grant.session", "Разрешено человеком «на сессию» для этого инструмента и действия", grantor=found.to_dict())
                 via_grant, grantor = True, found
         decision = self._finish(request, ctx, reasons, effect_of, level)
         decision.via_grant = via_grant

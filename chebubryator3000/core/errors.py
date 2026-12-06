@@ -29,7 +29,7 @@ class StorageError(Chebubryator3000Error):
 
 
 class AppendOnlyViolation(StorageError):
-    """Попытка изменить или удалить запись в append-only журнале (I-06)."""
+    """Попытка изменить или удалить запись в append-only журнале."""
 
     code = "append-only-violation"
 
@@ -47,19 +47,19 @@ class PolicyAskRequired(Chebubryator3000Error):
 
 
 class HumanOnly(PolicyDenied):
-    """Возможность, доступная только человеку (I-05, FR-ROLE-002)."""
+    """Возможность, доступная только человеку (FR-ROLE-002)."""
 
     code = "policy.human-only"
 
 
 class BudgetExceeded(Chebubryator3000Error):
-    """Исчерпан жёсткий бюджет (FR-LLM-005, I-18)."""
+    """Исчерпан жёсткий бюджет (FR-LLM-005)."""
 
     code = "budget.exceeded"
 
 
 class SandboxUnavailable(Chebubryator3000Error):
-    """Песочница недоступна — отказ «закрыто» (fail-closed, I-02)."""
+    """Песочница недоступна — отказ «закрыто» (fail-closed)."""
 
     code = "sandbox.unavailable"
 

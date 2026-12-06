@@ -1,4 +1,4 @@
-"""Разбор shell-команды и классификация эффекта — детерминированная ступень D0/D1 (ADR-0011, ADR-0023).
+"""Разбор shell-команды и классификация эффекта — детерминированная ступень D0/D1.
 
 Гейт должен видеть все пути: классификатор разбирает составные команды и заглядывает сквозь обёртки (``bash -c``,
 ``python -c``, ``psql -f``, ``sudo``, ``env``, ``xargs``, ``find -exec``, подстановки ``$(...)``), поэтому
@@ -527,19 +527,50 @@ def _redirect_effect(op: str, target: str, workspace: Path | None) -> tuple[str,
     return (Effect.ADDITIVE if op == ">>" else Effect.MODIFY), False, None
 
 
+_WINDOWS_DRIVE = re.compile(r"^([A-Za-z]:)[\\/](.*)$", re.S)
+_WSL_DRIVE = re.compile(r"/mnt/([a-z])(/.*)?")
+
+
 def _outside(target: str, workspace: Path | None) -> bool:
-    if workspace is None or not target.startswith("/") or target.startswith(TEMP_ROOTS):
+    if workspace is None or target.startswith(TEMP_ROOTS):
+        return False
+    if not (target.startswith(("/", "\\")) or _WINDOWS_DRIVE.match(target)):
         return False
     root = Path(workspace).resolve()
-    candidate = Path(target)
-    mounted = re.fullmatch(r"/mnt/([a-z])(/.*)?", target)
+    return _within(_locate(target, root), root) is None
+
+
+def _locate(target: str, root: Path) -> Path:
+    """Цель как путь, сравнимый с корнем рабочей области: относительный — от корня; путь в записи Windows
+    (``C:\\…``, ``\\\\сервер\\ресурс``) остаётся собой на любом хосте — на Linux он не «относительный»; путь в записи
+    дистрибутива WSL (``/mnt/c/…``) — тот же диск, что и рабочая область."""
+    drive = _WINDOWS_DRIVE.match(target)
+    if drive:
+        return Path(f"{drive.group(1).upper()}/{drive.group(2).replace(chr(92), '/')}")
+    if target.startswith(("\\\\", "//")):
+        return Path("//" + target.lstrip("\\/").replace("\\", "/"))
+    mounted = _WSL_DRIVE.fullmatch(target)
     if mounted and root.drive:  # путь в записи дистрибутива WSL к тому же диску, что и рабочая область
-        candidate = Path(f"{mounted.group(1).upper()}:{mounted.group(2) or '/'}")
+        return Path(f"{mounted.group(1).upper()}:{mounted.group(2) or '/'}")
+    candidate = Path(target)
+    return candidate if candidate.is_absolute() else root / candidate
+
+
+def _within(candidate: Path, root: Path) -> Path | None:
+    """Цель внутри рабочей области — её разрешённый путь; вне её (в том числе чужой диск или сетевой ресурс) — ``None``.
+    Сетевой путь не разрешается: сравнение по тексту, без обращения к серверу ради классификации команды."""
+    text = candidate.as_posix()
+    if text.startswith("//"):
+        base = root.as_posix().rstrip("/").lower()
+        return candidate if text.lower() == base or text.lower().startswith(base + "/") else None
+    if not candidate.is_absolute():  # путь в записи чужой системы (``C:/…`` на Linux) внутри рабочей области не бывает
+        return None
+    resolved = candidate.resolve()
     try:
-        candidate.resolve().relative_to(root)
+        resolved.relative_to(root)
     except ValueError:
-        return True
-    return False
+        return None
+    return resolved
 
 
 def _script_effect(simple: SimpleCommand, workspace: Path | None, read_file: Any) -> tuple[str, bool, str | None]:
@@ -588,11 +619,9 @@ def _delete_effect(simple: SimpleCommand, workspace: Path | None) -> tuple[str, 
             return Effect.DESTROY, False, "цель удаления выходит за пределы рабочей области"
         if "$" in target or target.startswith("%") or target.startswith("~"):
             return Effect.DESTROY, False, "цель удаления задана переменной окружения — классификатору она не видна"
-        candidate = Path(target)
-        resolved = (candidate if candidate.is_absolute() else (root / candidate)).resolve()
-        try:
-            resolved.relative_to(root)
-        except ValueError:
+        located = _locate(target, root)
+        resolved = _within(located, root)
+        if resolved is None:
             return Effect.DESTROY, False, "цель удаления вне рабочей области"
         if resolved == root and not partial:
             return Effect.DESTROY, False, "цель удаления — корень рабочей области"

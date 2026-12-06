@@ -1,4 +1,4 @@
-"""Бюджеты: лимиты токенов / денег / шагов / времени на уровнях владелец, проект, задача, ход, роль (FR-LLM-005, I-18).
+"""Бюджеты: лимиты токенов / денег / шагов / времени на уровнях владелец, проект, задача, ход, роль (FR-LLM-005).
 
 Мягкий порог — предупреждение, жёсткий — остановка хода и перевод задачи в состояние «нужен человек».
 Проверка идёт до вызова (по оценке расхода) и после учёта фактического расхода.
@@ -114,7 +114,7 @@ class BudgetManager:
             self.db.execute("DELETE FROM budgets WHERE scope = ? AND scope_ref = ?", (scope, ref))
 
     def tighten(self, scope: str, ref: str, limits: BudgetLimits, *, source: str = "framework") -> None:
-        """Правило-потолок: нижний уровень может только ужесточить — берётся минимум (I-09)."""
+        """Правило-потолок: нижний уровень может только ужесточить — берётся минимум."""
         current = self.limits_for_scope(scope, ref)
         merged = BudgetLimits(period=limits.period or current.period, soft_ratio=min(limits.soft_ratio, current.soft_ratio))
         for kind in KINDS:

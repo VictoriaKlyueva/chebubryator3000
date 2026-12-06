@@ -1,4 +1,4 @@
-"""Готовность окружения (FR-CORE-023, ADR-0022): blueprint проекта и smoke-тест до работы агента.
+"""Готовность окружения (FR-CORE-023): blueprint проекта и smoke-тест до работы агента.
 
 Blueprint — ``.chebubryator3000/blueprint.yaml`` в корне проекта (или ``blueprint.yaml``): детерминированное описание окружения.
 

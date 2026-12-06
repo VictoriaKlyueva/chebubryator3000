@@ -1,4 +1,4 @@
-"""Фреймворки (ADR-0005): манифест и его проверка, граф процедуры, реестр с установками, пресеты и встроенные наборы."""
+"""Фреймворки: манифест и его проверка, граф процедуры, реестр с установками, пресеты и встроенные наборы."""
 
 from chebubryator3000.core.frameworks.graph import Graph, build_graph, structural_level
 from chebubryator3000.core.frameworks.manifest import Bundle, ManifestError, Violation, load_bundle, render, trust_summary

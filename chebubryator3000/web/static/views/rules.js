@@ -1,5 +1,5 @@
 // Правила (FR-UI-018, FR-UI-021, FR-ROLE-008, FR-FW-005): права на инструменты, точки решений «код — модель»,
-// конфигурация ядра и бюджеты. Правило собирается формой; открытое изменение прав спрашивает подтверждение (I-09).
+// конфигурация ядра и бюджеты. Правило собирается формой; открытое изменение прав спрашивает подтверждение.
 import { admin, confirmDialog, el, get, guard, head, objectView, opButton, register, section, table, tabs } from '../lib.js';
 
 const PARTS = [['rules', 'права'], ['decisions', 'точки решений'], ['config', 'конфигурация'], ['budgets', 'бюджеты']];
@@ -50,7 +50,7 @@ async function rules(box) {
   const headRow = el('tr', {}, titles.map((title) => el('th', { text: title })));
   box.replaceChildren(
     el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => ruleForm(box), text: '+ правило' }), opButton('rule', 'add', '+ правило (JSON)'), opButton('rule', 'check', 'проверить вызов инструмента', { session_id: ctx.session }),
-      el('span', { class: 'muted', text: 'Цепочка правил: конфиг владельца → система → фреймворки → проект → сессия → разовые гранты. Запрещено не перекрывается, потолки только ужесточаются (I-09).' })),
+      el('span', { class: 'muted', text: 'Цепочка правил: конфиг владельца → система → фреймворки → проект → сессия → разовые гранты. Запрещено не перекрывается, потолки только ужесточаются.' })),
     rows.length ? el('table', { class: 'grid' }, el('thead', {}, headRow), body) : el('div', { class: 'empty', text: 'Правил нет: действуют режим и потолки конфигурации' }));
 }
 

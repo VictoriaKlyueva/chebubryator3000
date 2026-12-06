@@ -46,7 +46,7 @@ class RuleStore:
             raise ValueError("Правило проекта требует project_id")
         rule = data if isinstance(data, PermissionRule) else PermissionRule.from_manifest(data, scope=scope, source=source)
         if scope == "system" and actor.kind != "human":
-            raise HumanOnly("Системные правила меняет только человек (FR-ROLE-002)")
+            raise HumanOnly("Системные правила меняет только человек")
         approved = approved_by is not None and approved_by.kind == "human"
         if actor.kind != "human" and rule.effect not in (DENY, ASK) and not approved:
             raise PolicyAskRequired(

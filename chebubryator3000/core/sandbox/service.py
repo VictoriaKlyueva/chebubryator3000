@@ -1,4 +1,4 @@
-"""Служба песочницы: единая точка исполнения команд и кода агента (ADR-0011, FR-SBX-001, FR-SBX-004, FR-SBX-005,
+"""Служба песочницы: единая точка исполнения команд и кода агента (FR-SBX-001, FR-SBX-004, FR-SBX-005,
 FR-SBX-006, FR-SBX-007, FR-SBX-008, FR-SBX-010, NFR-005).
 
 Политика уже разрешила вызов; служба проверяет доступность рантайма и отказывает «закрыто» (``sandbox.unavailable``),
@@ -148,7 +148,7 @@ class SandboxService:
 
     # --- доступность ---------------------------------------------------------------------------------------------
     async def resolve(self, *, wait_s: float | None = None) -> tuple[Runtime, str]:
-        """Доступный рантайм или отказ «закрыто» с объяснением (I-02, FR-SBX-001). Результат кэшируется на 30 секунд.
+        """Доступный рантайм или отказ «закрыто» с объяснением (FR-SBX-001). Результат кэшируется на 30 секунд.
 
         Проверку рантайма одновременно выполняет одна задача: параллельные спрашивающие ждут её, а не запускают свои
         (самопроверка WSL поднимает дистрибутив). ``wait_s`` ограничивает ожидание — снимок состояния для интерфейса не
@@ -176,7 +176,7 @@ class SandboxService:
         reasons: list[str] = []
         if self.config.level == "none":
             if self.config.allow_unsandboxed:
-                found = (LocalRuntime(kind="host"), "песочница отключена владельцем для отладки (FR-SBX-006)")
+                found = (LocalRuntime(kind="host"), "песочница отключена владельцем для отладки")
             else:
                 reasons.append("уровень «none» доступен только с явным флагом владельца allow_unsandboxed")
         elif self.config.level == "vm":
@@ -247,7 +247,7 @@ class SandboxService:
 
     def _unavailable_text(self, reasons: list[str]) -> str:
         joined = "; ".join(r for r in reasons if r)
-        return "Песочница недоступна: команда не выполняется (fail-closed, I-02). " + (joined or "нет доступного рантайма")
+        return "Песочница недоступна: команда не выполняется (fail-closed). " + (joined or "нет доступного рантайма")
 
     # --- запросы -------------------------------------------------------------------------------------------------
     def request(
@@ -299,8 +299,14 @@ class SandboxService:
         log.warning("Команда исполняется без песочницы (уровень none, флаг владельца)", run_id=ctx.run_id, command=request.command[:200])
 
     def shell_profile(self) -> str:
-        """Профиль shell по умолчанию для этого хоста (нужно тем, кто собирает команду вне песочницы, — хукам)."""
+        """Профиль shell по умолчанию для этого хоста."""
         return self._profile("auto")
+
+    async def command_profile(self) -> str:
+        """Профиль shell внутри песочницы — им собирает команду тот, кто запускает её снаружи (хуки, FR-EXT-005):
+        на хосте Windows с рантаймом WSL внутри выполняет bash, а не pwsh (FR-SBX-010)."""
+        runtime, _detail = await self.resolve()
+        return runtime.profile(self._profile("auto"))
 
     def _profile(self, requested: str) -> str:
         if requested in SHELL_PROFILES:
@@ -418,9 +424,9 @@ class SandboxService:
         return await self.execute(self.request(command, profile=profile, step="setup", label="setup"), ctx, secrets=secrets, phase="setup")
 
     async def run_host(self, request: ExecRequest, ctx: ToolContext) -> Outcome:
-        """Хост-брокер (ADR-0015): исполнение на хосте после одобрения владельца; каждое выполнение — в аудит."""
+        """Хост-брокер: исполнение на хосте после одобрения владельца; каждое выполнение — в аудит."""
         if not self.config.host_tools:
-            raise SandboxUnavailable("Хост-брокер выключен в конфигурации (ADR-0015)")
+            raise SandboxUnavailable("Хост-брокер выключен в конфигурации")
         self._audit("host.execute", ctx, {"command": request.command[:500], "label": request.label})
         runtime = LocalRuntime(kind="host")
         profile = self._profile(request.profile)

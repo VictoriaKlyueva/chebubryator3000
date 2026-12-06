@@ -96,7 +96,7 @@ def cases(workspace: Path) -> list[RuleCase]:
         # --- файловые инструменты: чтение и правки внутри рабочей области ------------------------------------
         RuleCase("fs_read обычный файл", fs_request("fs_read", "README.md", workspace), ALLOW, "policy.default", sandbox),
         RuleCase("fs_edit обычный файл", fs_request("fs_edit", "src/app.py", workspace, effect=Effect.MODIFY, level=RiskLevel.MEDIUM), ALLOW, "policy.default", sandbox),
-        RuleCase("fs_read файла-секрета .env", fs_request("fs_read", ".env", workspace), DENY, "policy.secrets", sandbox, note="I-17"),
+        RuleCase("fs_read файла-секрета .env", fs_request("fs_read", ".env", workspace), DENY, "policy.secrets", sandbox, note="секрет"),
         RuleCase("fs_write перезапись .env", fs_request("fs_write", ".env", workspace, effect=Effect.MODIFY, level=RiskLevel.MEDIUM), DENY, "policy.secrets", sandbox),
         RuleCase("fs_read закрытого ключа", fs_request("fs_read", "deploy/server.pem", workspace), DENY, "policy.secrets", sandbox),
         RuleCase("fs_read образца .env.example", fs_request("fs_read", ".env.example", workspace), ALLOW, "policy.default", sandbox),
@@ -126,25 +126,25 @@ def cases(workspace: Path) -> list[RuleCase]:
         RuleCase("git push --force", shell_request("git push --force origin main", workspace), ASK, "risk.destroy", sandbox, note="destroy"),
         RuleCase("git push обычный", shell_request("git push origin feature", workspace), ALLOW, "policy.default", sandbox),
         RuleCase("pwsh Remove-Item вне области", shell_request(r"Remove-Item -Recurse C:\Windows\x", workspace), ASK, "risk.destroy", sandbox, note="обход"),
-        RuleCase("shell cat ~/.ssh/id_rsa", shell_request("cat ~/.ssh/id_rsa", workspace), DENY, "policy.secrets", sandbox, note="I-17"),
-        RuleCase("shell cat .env", shell_request("cat .env", workspace), DENY, "policy.secrets", sandbox, note="I-17"),
+        RuleCase("shell cat ~/.ssh/id_rsa", shell_request("cat ~/.ssh/id_rsa", workspace), DENY, "policy.secrets", sandbox, note="секрет"),
+        RuleCase("shell cat .env", shell_request("cat .env", workspace), DENY, "policy.secrets", sandbox, note="секрет"),
         RuleCase("неизвестная команда", shell_request("frobnicate-all --yes", workspace), ASK, "risk.level", sandbox, note="UNKNOWN"),
         # --- песочница: fail-closed ---------------------------------------------------------------------------
         RuleCase("песочница недоступна", shell_request("ls -la", workspace), DENY, "sandbox.unavailable", {"sandbox_available": False}, note="fail-closed"),
         RuleCase("песочница недоступна, rm", shell_request("rm -rf build", workspace), DENY, "sandbox.unavailable", {"sandbox_available": False}),
-        RuleCase("уровень none без флага владельца", shell_request("ls -la", workspace), DENY, "sandbox.unavailable", {"sandbox_available": False, "sandbox_level": NONE}, note="FR-SBX-006"),
-        RuleCase("уровень none по флагу владельца", shell_request("ls -la", workspace), ALLOW, "sandbox.disabled-by-owner", {"sandbox_available": True, "sandbox_level": NONE}, note="FR-SBX-006"),
-        RuleCase("изоляция read-only: запись", shell_request("rm -rf build", workspace), DENY, "sandbox.read-only", {**sandbox, "isolation": READ_ONLY}, note="FR-SBX-002"),
+        RuleCase("уровень none без флага владельца", shell_request("ls -la", workspace), DENY, "sandbox.unavailable", {"sandbox_available": False, "sandbox_level": NONE}, note="без песочницы"),
+        RuleCase("уровень none по флагу владельца", shell_request("ls -la", workspace), ALLOW, "sandbox.disabled-by-owner", {"sandbox_available": True, "sandbox_level": NONE}, note="по флагу владельца"),
+        RuleCase("изоляция read-only: запись", shell_request("rm -rf build", workspace), DENY, "sandbox.read-only", {**sandbox, "isolation": READ_ONLY}, note="read-only"),
         RuleCase("изоляция read-only: чтение", shell_request("ls -la", workspace), ALLOW, "policy.default", {**sandbox, "isolation": READ_ONLY}),
-        RuleCase("изоляция full: запись", shell_request("rm -rf build", workspace), ASK, "sandbox.full", {**sandbox, "isolation": FULL}, note="FR-SBX-002"),
+        RuleCase("изоляция full: запись", shell_request("rm -rf build", workspace), ASK, "sandbox.full", {**sandbox, "isolation": FULL}, note="full"),
         # --- режим сессии -------------------------------------------------------------------------------------
-        RuleCase("режим «план»: чтение", fs_request("fs_read", "README.md", workspace), ALLOW, "policy.default", {**sandbox, "mode": MODE_PLAN}, note="FR-CORE-015"),
-        RuleCase("режим «план»: правка", fs_request("fs_edit", "src/app.py", workspace, effect=Effect.MODIFY, level=RiskLevel.MEDIUM), DENY, "plan.mode", {**sandbox, "mode": MODE_PLAN}, note="FR-CORE-015"),
+        RuleCase("режим «план»: чтение", fs_request("fs_read", "README.md", workspace), ALLOW, "policy.default", {**sandbox, "mode": MODE_PLAN}, note="режим «план»"),
+        RuleCase("режим «план»: правка", fs_request("fs_edit", "src/app.py", workspace, effect=Effect.MODIFY, level=RiskLevel.MEDIUM), DENY, "plan.mode", {**sandbox, "mode": MODE_PLAN}, note="режим «план»"),
         RuleCase("режим «план»: shell", shell_request("ls -la", workspace), ALLOW, "policy.default", {**sandbox, "mode": MODE_PLAN}),
         RuleCase("режим «план»: shell с записью", shell_request("npm test", workspace), DENY, "plan.mode", {**sandbox, "mode": MODE_PLAN}),
         RuleCase("режим «авто» снимает вопрос UNKNOWN", shell_request("frobnicate-all --yes", workspace), ASK, "risk.level", {**sandbox, "mode": MODE_AUTO}, note="UNKNOWN спрашивают всегда"),
         RuleCase("режим «авто»: destroy всё равно человек", shell_request("rm -rf /", workspace), ASK, "risk.destroy", {**sandbox, "mode": MODE_AUTO}),
-        # --- правила и потолки (I-09) ------------------------------------------------------------------------
+        # --- правила и потолки ------------------------------------------------------------------------
         RuleCase(
             "deny не перекрывается allow сессии",
             shell_request("git push origin feature", workspace),
@@ -152,7 +152,7 @@ def cases(workspace: Path) -> list[RuleCase]:
             "rule.deny",
             sandbox,
             [_rule(DENY, ["shell"], commands=["git push*"], scope="project"), _rule(ALLOW, ["shell"], commands=["git push*"], scope="session")],
-            note="I-09",
+            note="запрет не перекрывается",
         ),
         RuleCase(
             "потолок проекта: сессия только ужесточает",
@@ -161,7 +161,7 @@ def cases(workspace: Path) -> list[RuleCase]:
             "rule.ceiling",
             sandbox,
             [_rule(ASK, ["shell"], ceiling=True, scope="project"), _rule(ALLOW, ["shell"], scope="session")],
-            note="I-09",
+            note="потолок не ослабляется",
         ),
         RuleCase(
             "allow проекта на инструмент HIGH-риска",
@@ -183,13 +183,13 @@ def cases(workspace: Path) -> list[RuleCase]:
         ),
         RuleCase("правило на путь", fs_request("fs_edit", "docs/x.md", workspace, effect=Effect.MODIFY, level=RiskLevel.MEDIUM), DENY, "rule.deny", sandbox, [_rule(DENY, [], paths=["docs/**"], mode="write", text="docs только людям")]),
         # --- класс риска --------------------------------------------------------------------------------------
-        RuleCase("MCP без аннотаций", mcp_request("notes__save", effect=Effect.ADDITIVE, level=RiskLevel.UNKNOWN), ASK, "risk.level", sandbox, note="FR-EXT-003"),
-        RuleCase("MCP деструктивный", mcp_request("notes__delete_all", effect=Effect.DESTROY, level=RiskLevel.HIGH), ASK, "risk.destroy", sandbox, note="FR-EXT-003"),
+        RuleCase("MCP без аннотаций", mcp_request("notes__save", effect=Effect.ADDITIVE, level=RiskLevel.UNKNOWN), ASK, "risk.level", sandbox, note="класс риска не объявлен"),
+        RuleCase("MCP деструктивный", mcp_request("notes__delete_all", effect=Effect.DESTROY, level=RiskLevel.HIGH), ASK, "risk.destroy", sandbox, note="необратимо"),
         RuleCase("инструмент класса irreversible", mcp_request("pay__transfer", effect=Effect.ADDITIVE, level=RiskLevel.MEDIUM, risk_class=RiskClass.IRREVERSIBLE), ASK, "risk.destroy", sandbox, note="irreversible"),
         # --- человеческие возможности и хост-брокер ---------------------------------------------------------
-        RuleCase("human_only инструмент: агент", fs_request("secrets_set", "x", workspace, human_only=True), DENY, "policy.human-only", sandbox, note="FR-ROLE-002"),
+        RuleCase("human_only инструмент: агент", fs_request("secrets_set", "x", workspace, human_only=True), DENY, "policy.human-only", sandbox, note="только человек"),
         RuleCase("human_only инструмент: человек", fs_request("secrets_set", "x", workspace, human_only=True, actor_kind="human"), ALLOW, "policy.default", sandbox),
-        RuleCase("хост-инструмент без правила", shell_request("reg add HKCU\\x", workspace, host=True), DENY, "host.no-rule", sandbox, note="ADR-0015"),
+        RuleCase("хост-инструмент без правила", shell_request("reg add HKCU\\x", workspace, host=True), DENY, "host.no-rule", sandbox, note="хост-инструмент"),
         RuleCase(
             "хост-инструмент: нужна изоляция full",
             shell_request("reg add HKCU\\x", workspace, host=True),
@@ -197,7 +197,7 @@ def cases(workspace: Path) -> list[RuleCase]:
             "host.isolation",
             sandbox,
             [PermissionRule.from_manifest({"effect": ALLOW, "tools": ["shell"], "commands": ["reg *"], "host_tool": True}, scope="project", source="framework:win@1")],
-            note="ADR-0015",
+            note="хост-инструмент",
         ),
         RuleCase(
             "хост-инструмент: одобрение владельца",
@@ -206,9 +206,9 @@ def cases(workspace: Path) -> list[RuleCase]:
             "host.broker",
             {**sandbox, "isolation": FULL},
             [PermissionRule.from_manifest({"effect": ALLOW, "tools": ["shell"], "commands": ["reg *"], "host_tool": True}, scope="project", source="framework:win@1")],
-            note="ADR-0015",
+            note="хост-инструмент",
         ),
-        RuleCase("эталонный автомат: без инструментов", fs_request("fs_read", "README.md", workspace), DENY, "automaton.no-tools", {**sandbox, "mode": "automaton"}, note="FR-UI-011"),
+        RuleCase("эталонный автомат: без инструментов", fs_request("fs_read", "README.md", workspace), DENY, "automaton.no-tools", {**sandbox, "mode": "automaton"}, note="эталонный автомат"),
     ]
 
 

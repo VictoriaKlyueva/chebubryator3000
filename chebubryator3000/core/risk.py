@@ -56,7 +56,7 @@ EFFECT_BY_CLASS: dict[str, Effect] = {
 
 
 def worst_effect(*effects: str | None) -> str:
-    """Максимум по шкале (ансамбль проверок — максимум строгости, ADR-0023)."""
+    """Максимум по шкале (ансамбль проверок — максимум строгости)."""
     return max((e for e in effects if e), key=lambda e: EFFECT_ORDER.get(e, 0), default=Effect.READ)
 
 

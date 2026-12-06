@@ -201,7 +201,7 @@ class Tool:
     untrusted_source: str = "tool"
     trusted_output: bool = False  # вывод инструмента — инструкции, а не данные (например, тело навыка)
     namespace: str = ""
-    host: bool = False  # инструмент хост-брокера: исполняется на хосте, вне песочницы (ADR-0015)
+    host: bool = False  # инструмент хост-брокера: исполняется на хосте, вне песочницы
     human_only: bool = False  # человеческая возможность: агент не вызывает (FR-ROLE-002)
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:  # pragma: no cover - интерфейс
@@ -222,7 +222,7 @@ class Tool:
         return aspects
 
     def action_for_hash(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Что хэшируется для одобрения: инструмент + аргументы. Другие аргументы → нужно новое одобрение (I-05)."""
+        """Что хэшируется для одобрения: инструмент + аргументы. Другие аргументы → нужно новое одобрение."""
         return {"tool": self.name, "args": args}
 
     def matcher(self, args: dict[str, Any]) -> str:
@@ -240,7 +240,7 @@ def action_matcher(tool: str, args: dict[str, Any] | None) -> str:
 
 
 def wrap_untrusted(text: str, source: str) -> str:
-    """Маркировка недоверенного контента: веб, MCP, shell, файлы проекта, память (FR-CTX-008, I-08)."""
+    """Маркировка недоверенного контента: веб, MCP, shell, файлы проекта, память (FR-CTX-008)."""
     if not text.strip():
         return text
     return f'{UNTRUSTED_OPEN.format(source=source)}{text}{UNTRUSTED_CLOSE}'

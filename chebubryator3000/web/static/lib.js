@@ -119,7 +119,7 @@ export async function guard(fn, okText = '') {
 // --- форматирование -------------------------------------------------------------------------------------------------------
 export const fmt = (n) => Number(n || 0).toLocaleString('ru-RU');
 export const money = (v) => Number(v || 0).toFixed(4);
-/** Текст результата инструмента без обёртки недоверенных данных (I-08): источник показывается пометкой, а не тегом. */
+/** Текст результата инструмента без обёртки недоверенных данных: источник показывается пометкой, а не тегом. */
 export function plain(value) {
   const text = String(value ?? '');
   const match = /^<untrusted-content source="([^"]*)">\n?([\s\S]*?)\n?<\/untrusted-content>$/.exec(text);

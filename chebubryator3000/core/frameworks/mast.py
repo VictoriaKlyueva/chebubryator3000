@@ -17,19 +17,19 @@ CATEGORIES: dict[str, str] = {"FC1": "System Design Issues", "FC2": "Inter-Agent
 # категория, код, режим (MAST), механизм, который его закрывает
 MODES: tuple[tuple[str, str, str, str], ...] = (
     ("FC1", "task_spec", "disobey task specification", "задание шага (prompt или skill) и контракт выхода"),
-    ("FC1", "role_spec", "disobey role specification", "роль или профиль у шага «агент»/«модель» (ADR-0008)"),
+    ("FC1", "role_spec", "disobey role specification", "роль или профиль у шага «агент»/«модель»"),
     ("FC1", "step_repetition", "step repetition", "повторы — только через гейт с retry_to и лимитом retry"),
-    ("FC1", "loss_of_history", "loss of history", "join после разветвления: результаты веток возвращаются в контекст (ADR-0019)"),
-    ("FC1", "unaware_of_termination", "unaware of termination", "гейт или HITL на пути процедуры — условие остановки (FR-CORE-004)"),
+    ("FC1", "loss_of_history", "loss of history", "join после разветвления: результаты веток возвращаются в контекст"),
+    ("FC1", "unaware_of_termination", "unaware of termination", "гейт или HITL на пути процедуры — условие остановки"),
     ("FC2", "conversation_reset", "conversation reset", "ввод ветки (inputs): подпроцедура получает данные родителя"),
     ("FC2", "clarification", "fail to ask for clarification", "HITL-узел или право на ask_user в профиле шага"),
     ("FC2", "derailment", "task derailment", "профиль шага «агент» — потолок инструментов и агентности"),
     ("FC2", "withholding", "information withholding", "объявленный выход шага (outputs или output_schema)"),
     ("FC2", "ignored_input", "ignored input", "шаг ссылается на ввод процедуры или на результаты предыдущих узлов"),
     ("FC2", "reasoning_action", "reasoning-action mismatch", "проверка кодом сразу после шага, способного действовать"),
-    ("FC3", "premature_termination", "premature termination", "ни один результат не доходит до конца пути без проверки (I-03)"),
-    ("FC3", "no_verification", "no / incomplete verification", "гейт с детерминированным валидатором (ADR-0018)"),
-    ("FC3", "incorrect_verification", "incorrect verification", "решатель-модель — вместе с валидатором или с полосой неуверенности (ADR-0010)"),
+    ("FC3", "premature_termination", "premature termination", "ни один результат не доходит до конца пути без проверки"),
+    ("FC3", "no_verification", "no / incomplete verification", "гейт с детерминированным валидатором"),
+    ("FC3", "incorrect_verification", "incorrect verification", "решатель-модель — вместе с валидатором или с полосой неуверенности"),
 )
 REFERENCE = re.compile(r"\{\{?\s*([A-Za-z_][\w]*)")
 DETERMINISTIC_VALIDATORS = frozenset({"command", "lint", "file_exists", "schema", "regex", "exists", "action"})

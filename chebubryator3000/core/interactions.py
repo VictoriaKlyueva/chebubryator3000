@@ -1,8 +1,8 @@
-"""Ожидающие запросы к человеку: вопросы, одобрения, чек-листы, ревью (FR-CORE-011, FR-UI-005, FR-UI-013, I-12).
+"""Ожидающие запросы к человеку: вопросы, одобрения, чек-листы, ревью (FR-CORE-011, FR-UI-005, FR-UI-013).
 
 Запрос создаётся в ядре, публикуется во все интерфейсы и отвечается из любого канала. Срок ожидания и действие
 по умолчанию задаются. Одобрение привязано к конкретному действию (хэшу аргументов) и субъекту-человеку;
-агент не может одобрить действие от имени человека (I-05). «Разрешить на сессию» — грант сессии.
+агент не может одобрить действие от имени человека. «Разрешить на сессию» — грант сессии.
 """
 
 from __future__ import annotations
@@ -253,7 +253,7 @@ class InteractionService:
         timeout_s: float | None = None,
         interface: str | None = None,
     ) -> dict[str, Any]:
-        """Гейт ``checklist``: пункты с обязательностью, комментарий проверяющего, атрибуция (ADR-0018, FR-FW-019)."""
+        """Гейт ``checklist``: пункты с обязательностью, комментарий проверяющего, атрибуция (FR-FW-019)."""
         payload = {"items": [{"id": i, "text": it.get("text", ""), "required": bool(it.get("required", True))} for i, it in enumerate(items)], "artifacts": artifacts or [], "role": role}
         interaction = await self._request("checklist", title, payload, session_id, run_id, task_id, actor, interface, timeout_s, human_only=True)
         return self._checklist_result(interaction, payload["items"])
@@ -406,7 +406,7 @@ class InteractionService:
 
     # --- ответ из любого канала ------------------------------------------------------------------------------------
     def answer(self, interaction_id: str, answer: dict[str, Any], *, by: Actor, interface: str | None = None) -> Interaction:
-        """Ответить на ожидающий запрос. Одобрение, чек-лист и ревью — только человек (I-05)."""
+        """Ответить на ожидающий запрос. Одобрение, чек-лист и ревью — только человек."""
         interaction = self.get(interaction_id)
         if interaction is None:
             raise NotFound(f"Запрос {interaction_id} не найден")

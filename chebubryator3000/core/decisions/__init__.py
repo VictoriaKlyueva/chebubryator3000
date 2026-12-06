@@ -1,4 +1,4 @@
-"""Точки решений (ADR-0001) и решатели (ADR-0021): D1–D10, код / модель / человек, режимы off / shadow / active, ledger."""
+"""Точки решений и решатели: D1–D10, код / модель / человек, режимы off / shadow / active, ledger."""
 
 from chebubryator3000.core.decisions.deciders import ACTIVE, BLOCK, CodeDecider, Decider, HumanDecider, JudgeDecider, MODES, OFF, OPEN, SHADOW, Verdict
 from chebubryator3000.core.decisions.ledger import DecisionLedger, LedgerEntry

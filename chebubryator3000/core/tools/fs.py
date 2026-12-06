@@ -105,10 +105,10 @@ def _fresh_read(ctx: ToolContext, path: Path) -> str | None:
 
 
 def _secret_problem(path: Path) -> ToolResult | None:
-    """Второй барьер после политики: файл-секрет не читается и не правится агентом (I-17)."""
+    """Второй барьер после политики: файл-секрет не читается и не правится агентом."""
     if secret_tier(path.name) == "deny":
         return ToolResult.failure(
-            f"{path.name} — файл с секретами: чтение и правка агентом запрещены (I-17)",
+            f"{path.name} — файл с секретами: чтение и правка агентом запрещены",
             next_step="Не читайте секреты: ключи передаются инструментам коннекторов, а не модели",
             code="policy.secrets",
         )

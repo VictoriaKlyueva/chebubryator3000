@@ -1,4 +1,4 @@
-"""Клиент MCP (Model Context Protocol; ADR-0013, FR-EXT-002): JSON-RPC 2.0 поверх stdio (NDJSON) и Streamable HTTP.
+"""Клиент MCP (Model Context Protocol, FR-EXT-002): JSON-RPC 2.0 поверх stdio (NDJSON) и Streamable HTTP.
 
 Клиент сам пишет протокол — без SDK: инициализация с версией протокола, списки инструментов/ресурсов/промптов со
 страничной навигацией, вызовы с таймаутом. Уведомления сервера (например, список инструментов изменился) не мешают
@@ -332,7 +332,7 @@ class McpClient:
                 future.set_result(message)
 
     async def _refuse(self, message: dict[str, Any]) -> None:
-        """Ответ на запрос сервера: клиент не выполняет запросы сервера (модель и файлы остаются за ядром, I-08)."""
+        """Ответ на запрос сервера: клиент не выполняет запросы сервера (модель и файлы остаются за ядром)."""
         try:
             await self.transport.send({"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32601, "message": f"клиент не поддерживает «{message.get('method')}»"}})
         except McpError:

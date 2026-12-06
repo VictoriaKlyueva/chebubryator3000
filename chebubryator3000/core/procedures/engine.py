@@ -1,13 +1,13 @@
-"""Движок процедур (ADR-0006): исполняет граф процедуры фреймворка для задачи.
+"""Движок процедур: исполняет граф процедуры фреймворка для задачи.
 
 Процедура — ориентированный граф: шаг (код, модель, агент, человек), гейт, решение, разветвление, объединение и HITL,
 рёбра с условиями и лимитом повтора (FR-FLOW-001). Агентные шаги — «острова L4»: процедуре возвращается только итог
 неудачной попытки, а не её ошибки дословно (FR-FLOW-002, FR-FLOW-015).
 Экземпляр процедуры устойчив: состояние узлов лежит в базе, ожидание человека переживает перезапуск ядра (FR-FLOW-003).
-Агентные шаги — «острова L4» в конвейере: каждый идёт отдельным ходом в своей сессии со своей скрытой подзадачей
-(ADR-0019), процедуре возвращается итог. «Готово» ставит только терминальный гейт; непройденный возвращает на указанный
-шаг не более N раз, затем задача уходит человеку с доказательством. Детерминированная лестница (ADR-0018): код-шаги,
-валидаторы, выражения рёбер и решения кода идут без модели; решатели-модели — с порогами в коде (ADR-0021).
+Агентные шаги — «острова L4» в конвейере: каждый идёт отдельным ходом в своей сессии со своей скрытой подзадачей,
+процедуре возвращается итог. «Готово» ставит только терминальный гейт; непройденный возвращает на указанный
+шаг не более N раз, затем задача уходит человеку с доказательством. Детерминированная лестница: код-шаги,
+валидаторы, выражения рёбер и решения кода идут без модели; решатели-модели — с порогами в коде.
 Оценщик завершения вызывается для каждого агентного шага с ``completion`` либо выборочно — только для шагов
 с рискованными или неудачными действиями (``control.completion.selective: risk``, FR-FLOW-016).
 """
@@ -141,6 +141,7 @@ class _Env:
     inputs: dict[str, Any] = field(default_factory=dict)
     isolated: str = ""  # изоляция подпроцедуры: copy | worktree | ""
     feedback: dict[str, str] = field(default_factory=dict)  # замечания оценщика завершения по узлам
+    reentry: dict[str, str] = field(default_factory=dict)  # почему шаг запущен повторно: узел, вернувший к нему работу
 
     @property
     def project_id(self) -> str | None:
@@ -442,11 +443,11 @@ class ProcedureEngine:
         project_id = task.project_id or session.project_id
         framework, spec, procedure = core.frameworks.procedure_for(session_id, task.kind, project_id=project_id)
         if framework is None or procedure is None:
-            raise ProcedureError(f"У типа задачи «{task.kind}» нет процедуры: это работа свободного агента (FR-FLOW-009)", code="procedure.not-found")
+            raise ProcedureError(f"У типа задачи «{task.kind}» нет процедуры: это работа свободного агента", code="procedure.not-found")
         root = (workspace_root or Path(session.cwd or Path.cwd())).resolve()
         name = str(spec.get("procedure"))
         meta = task.meta if isinstance(task.meta, dict) else {}
-        derived = dict(meta.get("inputs") or {})  # вводы из метаданных задачи (CLI: --input) и из tasks.md (ADR-0024)
+        derived = dict(meta.get("inputs") or {})  # вводы из метаданных задачи (CLI: --input) и из tasks.md
         if isinstance(meta.get("openspec"), dict):
             derived.setdefault("change", meta["openspec"].get("change"))
             derived.setdefault("item", meta["openspec"].get("task"))
@@ -463,7 +464,7 @@ class ProcedureEngine:
         return await self._execute(run, env, wait=wait)
 
     def _start_task(self, task: Any, actor: Actor, session_id: str) -> None:
-        """Взять задачу в работу: новую — по цепочке, после доработки — «вернуться к шагу», после блокировки — человеком (I-05)."""
+        """Взять задачу в работу: новую — по цепочке, после доработки — «вернуться к шагу», после блокировки — человеком."""
         try:
             if task.status == TaskStatus.REWORK:
                 self.core.tasks.transition(task.id, TaskStatus.IN_PROGRESS, actor, session_id=session_id, reason="return_to_step")
@@ -480,7 +481,7 @@ class ProcedureEngine:
 
     async def resume(self, run_id: str, *, actor: Actor, interface: str | None = None, wait: bool = True) -> RunResult:
         """Продолжить приостановленный экземпляр: после ответа человека, после сбоя; заблокированную задачу человек
-        продолжает сам (BLOCKED → «в работе» — переход человека, I-05)."""
+        продолжает сам (BLOCKED → «в работе» — переход человека)."""
         core = self.core
         run = self.require(run_id)
         env = self._reconstruct(run, actor, interface)
@@ -646,6 +647,9 @@ class ProcedureEngine:
             nxt = self._next(run, frame, node_id, output)
             if nxt is None:
                 break
+            if nxt != node_id and nxt in frame.outputs:  # шаг уже исполнялся: без причины возврата агент повторил бы то же самое
+                reason = output.get("comment") or output.get("evidence") or output.get("error")
+                frame.env.reentry[nxt] = f"узел «{node_id}» вернул работу на этот шаг" + (f": {reason}" if reason else "")
             node_id = nxt
         if frame.top and frame.pending is not None:
             if frame.late_failure:
@@ -660,7 +664,7 @@ class ProcedureEngine:
                 evidence = str(decision.get("evidence") or "")[-1500:]
                 summary = f"Терминальный гейт «{node_id}» не пройден: задача возвращена человеку ({_STATUS_WORDS.get(task.status, task.status)})"
                 return COMPLETED, "final", gate, summary + (f"\n\nДоказательства:\n{evidence}" if evidence else "")
-            # путь кончился без терминального гейта: задача не закрывается словами (I-03)
+            # путь кончился без терминального гейта: задача не закрывается словами
             raise _Escalate("Процедура закончилась без пройденного терминального гейта: задача остаётся незакрытой", node=node_id)
         if frame.last_check is not None and not frame.last_check[1].get("passed"):
             return FAILED, "gate_failed", gate, f"Подпроцедура «{env.procedure_name}»: проверка «{frame.last_check[0]}» не пройдена"  # кандидат не проходит отбор
@@ -856,16 +860,21 @@ class ProcedureEngine:
         return output
 
     def _render_verifier(self, verifier: dict[str, Any], frame: _Frame) -> dict[str, Any]:
-        """Подставить вводы процедуры в команду и аргументы валидатора: ``{change}`` — имя изменения, ``{goal}`` — цель задачи."""
+        """Подставить вводы процедуры в поля валидатора: ``{change}`` — имя изменения, ``{goal}`` — цель задачи,
+        ``${параметр}`` — параметр установки. Кроме команды и аргументов — пути, образец и файл схемы: иначе гейт
+        «файл существует» ищет файл с буквальными скобками в имени (FR-FW-017)."""
         scope = self._scope(frame)
-        if isinstance(verifier.get("command"), str):
-            verifier["command"] = render_text(verifier["command"], scope)
+        for key in ("command", "path", "pattern", "schema", "schema_file"):
+            if isinstance(verifier.get(key), str):
+                verifier[key] = render_text(verifier[key], scope)
+        if isinstance(verifier.get("paths"), list):
+            verifier["paths"] = [render_text(item, scope) if isinstance(item, str) else item for item in verifier["paths"]]
         if isinstance(verifier.get("args"), dict):
             verifier["args"] = {key: render_text(value, scope) if isinstance(value, str) else value for key, value in verifier["args"].items()}
         return verifier
 
     async def _code_command(self, node: dict[str, Any], frame: _Frame, ctx: ToolContext, *, run: ProcedureRun | None = None, node_id: str = "", wait: bool = True) -> dict[str, Any]:
-        """Именованное действие (реестр кода) или команда в песочнице; без песочницы шаг не исполнен (fail-closed, I-02)."""
+        """Именованное действие (реестр кода) или команда в песочнице; без песочницы шаг не исполнен (fail-closed)."""
         core = self.core
         if node.get("action"):
             if run is not None and core.connectors is not None and core.connectors.owns(str(node["action"])):
@@ -879,7 +888,7 @@ class ProcedureEngine:
         if not command.strip():
             raise ProcedureError(f"Шаг «код» {ctx.step} без команды или действия", code="procedure.no-command")
         if not await core.sandbox.available():
-            raise ProcedureError("Песочница недоступна: шаг «код» не исполнен (fail-closed, I-02)", code="sandbox.unavailable")
+            raise ProcedureError("Песочница недоступна: шаг «код» не исполнен (fail-closed)", code="sandbox.unavailable")
         outcome = await core.sandbox.run_command(command, ctx, step=ctx.step, timeout_s=_number(node.get("timeout_s"), 300.0))
         output: dict[str, Any] = {"ok": bool(outcome.ok) and not outcome.timed_out, "exit_code": outcome.exit_code, "stdout": outcome.stdout[-TAIL:], "stderr": outcome.stderr[-TAIL:], "duration_ms": outcome.duration_ms, "changed_files": list(outcome.changed_files or [])[:50]}
         if str(node.get("report") or "") == "json":
@@ -941,7 +950,7 @@ class ProcedureEngine:
         return {"ok": True, **(answer if isinstance(answer, dict) else {"result": answer})}
 
     async def _agent(self, run: ProcedureRun, frame: _Frame, node_id: str, node: dict[str, Any], attempt: int, wait: bool = True) -> dict[str, Any]:
-        """Шаг «агент» (L4): отдельный ход в своей сессии со скрытой подзадачей (ADR-0019); права роли, профиль,
+        """Шаг «агент» (L4): отдельный ход в своей сессии со скрытой подзадачей; права роли, профиль,
         каскад моделей (FR-FLOW-013) и оценщик завершения (FR-FLOW-014)."""
         core = self.core
         env = frame.env
@@ -952,7 +961,7 @@ class ProcedureEngine:
             if role is None:
                 raise _Escalate(f"Роль «{role_name}» шага «{node_id}» не загружена: установите фреймворк в область задачи", node=node_id)
             if not core.roles.can_take(env.project_id, core.identity.create_agent(AGENT_NAME, key=AGENT_KEY), env.task.kind, step=node_id):
-                raise _Escalate(f"Агент не имеет права на шаг «{node_id}» роли «{role_name}»: назначение без права отклонено (FR-ROLE-005)", node=node_id)
+                raise _Escalate(f"Агент не имеет права на шаг «{node_id}» роли «{role_name}»: назначение без права отклонено", node=node_id)
         profile = node.get("profile") or (role.profile if role else None)
         cascade = (env.manifest.get("control") or {}).get("cascade") or {}
         alias = str(node.get("alias") or "")
@@ -962,10 +971,12 @@ class ProcedureEngine:
         settings = (env.manifest.get("control") or {}).get("completion") or {}
         evaluator = self._evaluator(env, settings) if node.get("completion") else None
         feedback = env.feedback.get(node_id, "")
+        reentry = env.reentry.get(node_id, "")  # гейт, человек или решение вернули шаг: без причины агент повторил бы то же самое
         iterations = 0
         while True:
             iterations += 1
-            output = await self._agent_run(env, node_id, node, prompt + (f"\n\nЗамечание оценщика к предыдущей попытке: {feedback}" if feedback else ""), profile, alias, attempt, iterations)
+            note = (f"\n\nШаг запущен повторно — {reentry}." if reentry else "") + (f"\n\nЗамечание оценщика к предыдущей попытке: {feedback}" if feedback else "")
+            output = await self._agent_run(env, node_id, node, prompt + note, profile, alias, attempt, iterations)
             frame.last_actor = ("agent", AGENT_KEY)
             if evaluator is None:
                 return output
@@ -997,7 +1008,7 @@ class ProcedureEngine:
         return False
 
     async def _agent_run(self, env: _Env, node_id: str, node: dict[str, Any], prompt: str, profile: str | None, alias: str, attempt: int, iteration: int) -> dict[str, Any]:
-        """Один ход агентного шага: скрытая подзадача, дочерняя сессия, лимиты узла (ADR-0019)."""
+        """Один ход агентного шага: скрытая подзадача, дочерняя сессия, лимиты узла."""
         core = self.core
         title = f"{env.task.title} · {node.get('title') or node_id}"[:200]
         child = core.tasks.create(goal=prompt[:4000], session_id=env.session.id, actor=env.actor, kind=STEP_TASK, title=title, project_id=env.project_id, parent_id=env.task.id, hidden=True, meta={"procedure_run": env.run_row.meta.get("procedure_run"), "node": node_id, "attempt": attempt, "iteration": iteration})
@@ -1085,7 +1096,7 @@ class ProcedureEngine:
 
     async def _terminal(self, run: ProcedureRun, frame: _Frame, node_id: str, output: dict[str, Any], actor: tuple[str, str] | None) -> None:
         """Терминальный гейт решает задачу (FR-FLOW-005): пройден → «Выполнена»; нет → «Доработка», а когда попытки
-        исчерпаны — «Заблокирована» с уведомлением. Слова процедуру не закрывают — только результат (I-03)."""
+        исчерпаны — «Заблокирована» с уведомлением. Слова процедуру не закрывают — только результат."""
         core = self.core
         env = frame.env
         task = core.tasks.get(run.task_id)
@@ -1119,7 +1130,7 @@ class ProcedureEngine:
 
         ``approvals`` узла — сколько разных людей должны одобрить (по умолчанию 1). Пока одобривших меньше, после каждого
         одобрения открывается запрос следующему; тот же человек второй раз не считается — слияние без требуемых ревью
-        не проходит (FR-TEAM-006, I-05). Список одобривших лежит в ожидании экземпляра и переживает перезапуск."""
+        не проходит (FR-TEAM-006). Список одобривших лежит в ожидании экземпляра и переживает перезапуск."""
         core = self.core
         env = frame.env
         request = str(node.get("request") or "approval")
@@ -1166,7 +1177,7 @@ class ProcedureEngine:
         return output
 
     def _role_problem(self, env: _Env, interaction: Any, role_name: str) -> str | None:
-        """Ответ по роли даёт носитель роли (владелец — любой): субъект без привязки не получает прав роли (FR-ROLE-004, I-10)."""
+        """Ответ по роли даёт носитель роли (владелец — любой): субъект без привязки не получает прав роли (FR-ROLE-004)."""
         if not role_name or interaction.state != "answered" or interaction.answered_by is None:
             return None
         principal = self.core.identity.get(interaction.answered_by.id)
@@ -1180,6 +1191,7 @@ class ProcedureEngine:
         core = self.core
         env = frame.env
         scope = self._scope(frame)
+        title = render_text(title, scope)  # заголовок с вводами процедуры («{change}») человек должен увидеть именем изменения
         role_name = node.get("role") or (env.spec.get("assign") or {}).get(node_id)
         if role_name and core.roles.get(env.project_id, str(role_name)) is None:
             raise _Escalate(f"Роль «{role_name}» узла «{node_id}» не загружена: установите фреймворк в область задачи", node=node_id)
@@ -1203,15 +1215,17 @@ class ProcedureEngine:
     def _hitl_output(self, interaction: Any, request: str) -> dict[str, Any]:
         answer = interaction.answer or {}
         if interaction.state == "expired":
-            return {"passed": False, "verdict": "rejected", "expired": True, "evidence": "Срок ожидания истёк: применён отказ (FR-UI-013)"}
+            return {"passed": False, "verdict": "rejected", "expired": True, "evidence": "Срок ожидания истёк: применён отказ"}
         if request == "question":
             first = (answer.get("answers") or [{}])[0]
             return {"ok": True, "verdict": "answered", "answer": str(first.get("text") or ""), "evidence": str(first.get("text") or "")}
         if request == "checklist":
             marks = {int(mark.get("id", -1)): bool(mark.get("checked")) for mark in answer.get("items") or []}
             missing = [item["id"] for item in interaction.payload.get("items") or [] if item.get("required", True) and not marks.get(item["id"], False)]
+            comment = str(answer.get("comment") or "")
             approved = str(answer.get("decision") or ("approve" if not missing else "reject")) == "approve" and not missing
-            return {"passed": approved, "verdict": "approved" if approved else "rejected", "missing_required": missing, "evidence": "Чек-лист пройден" if approved else f"Не отмечены обязательные пункты: {missing}"}
+            reason = f"Не отмечены обязательные пункты: {missing}" if missing else f"Человек: {answer.get('decision') or 'reject'}"  # комментарий — тому, кто дорабатывает
+            return {"passed": approved, "verdict": "approved" if approved else "rejected", "missing_required": missing, "comment": comment, "evidence": "Чек-лист пройден" if approved else reason + (f" — {comment}" if comment else "")}
         decision = str(answer.get("decision") or ("reject" if request == "review" else "deny"))
         approved = decision in ("allow", "approve")
         return {"passed": approved, "verdict": "approved" if approved else "rejected", "comment": str(answer.get("comment") or ""), "evidence": f"Человек: {decision}" + (f" — {answer.get('comment')}" if answer.get("comment") else "")}
@@ -1223,7 +1237,7 @@ class ProcedureEngine:
 
     # --- решения, разветвление, объединение -------------------------------------------------------------------------
     async def _decision(self, run: ProcedureRun, frame: _Frame, node_id: str, node: dict[str, Any]) -> dict[str, Any]:
-        """Решение: кодом — выражения рёбер (ADR-0018, D2); моделью — выбор из вариантов, отказ — открыто (ADR-0021)."""
+        """Решение: кодом — выражения рёбер (D2); моделью — выбор из вариантов, отказ — открыто."""
         env = frame.env
         name = node.get("decider")
         if not name or name == CODE or name not in (env.manifest.get("deciders") or {}):
@@ -1266,7 +1280,7 @@ class ProcedureEngine:
                 task_id = bound.get(str(item)) if bound else None
                 try:
                     if task_id is not None and self.core.tasks.get(task_id) is not None:
-                        # элемент списка — задача ядра со своей процедурой: она идёт своим путём до своего терминального гейта (I-03)
+                        # элемент списка — задача ядра со своей процедурой: она идёт своим путём до своего терминального гейта
                         result = await self.run_task(task_id=task_id, session_id=session.id, actor=env.actor, interface=env.interface, workspace_root=workspace, wait=wait, inputs={**env.inputs, node.get("as", "item"): item, "index": index})
                         status, gate, outputs = result.status, result.gate, {"result": result.text[-500:], "task": task_id}
                     else:
@@ -1323,7 +1337,7 @@ class ProcedureEngine:
             shutil.copy2(path, target / relative)
 
     async def _join(self, run: ProcedureRun, frame: _Frame, node_id: str, node: dict[str, Any]) -> dict[str, Any]:
-        """Объединение: все | первый прошедший верификатор | лучший по оценке | голосование (ADR-0020)."""
+        """Объединение: все | первый прошедший верификатор | лучший по оценке | голосование."""
         pending = frame.pending_join or {}
         frame.pending_join = None
         candidates: list[dict[str, Any]] = list(pending.get("candidates") or [])

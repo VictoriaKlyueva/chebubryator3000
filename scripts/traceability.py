@@ -28,8 +28,8 @@ MISSING = "не реализовано"
 STATUSES = (DONE, UNVERIFIED, PARTIAL, MISSING)
 
 # Что и где проверено на самом деле — ручной текст: правится, когда меняется среда или набор проверок.
-VERIFIED_ON = "2026-12-06"
-TEST_RUN = "429"
+VERIFIED_ON = "2026-12-07"
+TEST_RUN = "434"
 PYTHON = "3.13"
 
 NOTES: dict[str, tuple[str, str]] = {
@@ -86,6 +86,11 @@ ROW = re.compile(r"^\|\s*((?:FR-[A-Z]+|NFR)-\d{3})\s*\|")
 
 def load_requirements() -> dict[str, dict]:
     """ID → приоритет, стадия, формулировка — из таблицы 02-requirements.md, в порядке документа."""
+    if not REQUIREMENTS.exists():
+        raise SystemExit(
+            f"Нет {REQUIREMENTS.relative_to(ROOT).as_posix()}: документация проекта есть только локально (её не отслеживает git) — "
+            "карта трассируемости пересобирается в той копии репозитория, где есть docs/reasoning/."
+        )
     requirements: dict[str, dict] = {}
     for line in REQUIREMENTS.read_text(encoding="utf-8").splitlines():
         match = ROW.match(line)

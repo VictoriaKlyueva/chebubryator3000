@@ -217,7 +217,12 @@ def test_interactive_sessions_get_a_terminal_where_the_runtime_has_one(tmp_path:
     argv, _, _ = bwrap.build(spec)
     assert argv[-4:] == ["script", "-qefc", quoted, "/dev/null"] and "--unshare-all" in argv and bwrap.terminal()
     bwrap.release()
-    wsl, _, _ = WslRuntime(distro="Ubuntu").build(spec)
+    wsl_runtime = WslRuntime(distro="Ubuntu")
+    wsl, _, _ = wsl_runtime.build(spec)
+    filter_file = Path(wsl_runtime._filters[-1].name)  # файл фильтра — поименованный: оболочке дистрибутива он нужен по пути
+    assert filter_file.is_file()  # (содержимое проверяет сценарий запуска в дистрибутиве)
+    wsl_runtime.close()
+    assert not filter_file.exists()  # завершение работы убирает файл с диска
     parts = shlex.split(wsl[9].split(" && ", 1)[1])
     assert parts[-4:] == ["script", "-qefc", quoted, "/dev/null"] and "--seccomp" in parts and WslRuntime().terminal()
     local = LocalRuntime()
@@ -402,6 +407,7 @@ def test_wsl_runtime_opens_the_seccomp_filter_inside_the_distro(tmp_path: Path):
     noise = "wsl: Обнаружено присутствие localhost прокси, но он не отражен в WSL. WSL 2 в режиме NAT не поддерживает прокси-серверы localhost.\r\nbash: line 1: x: command not found\r\n"
     assert runtime.clean_stderr(noise) == "bash: line 1: x: command not found\r\n"  # предупреждение запуска — не вывод команды
     assert runtime.detail() == {"runtime": "wsl+bwrap", "isolated": True, "seccomp": True}
+    runtime.close()  # файлы фильтров не остаются на диске после завершения работы
     with pytest.raises(ValueError):
         runtime.build(ExecSpec("curl x", "bash", workspace, None, "workspace-write", "allowlist", {}, 2.0, "2g", 256, "n", None))
     runtime.close()

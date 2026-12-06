@@ -53,7 +53,7 @@ def canonical_json(value: Any) -> str:
 
 
 def stable_hash(value: Any, *, length: int | None = None) -> str:
-    """SHA-256 канонического JSON. Одобрение привязывается к хэшу аргументов действия (I-05, FR-ROLE-007)."""
+    """SHA-256 канонического JSON. Одобрение привязывается к хэшу аргументов действия (FR-ROLE-007)."""
     digest = hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
     return digest if length is None else digest[:length]
 

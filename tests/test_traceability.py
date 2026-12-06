@@ -10,6 +10,8 @@ import pathlib
 from collections import Counter
 from typing import Any
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "scripts/traceability.py"
 
@@ -24,6 +26,9 @@ def _load() -> Any:
 
 
 TRACEABILITY = _load()
+
+# Документация проекта есть только в локальной копии владельца (её не отслеживает git) — в чистом клоне карты нет.
+pytestmark = pytest.mark.skipif(not TRACEABILITY.REQUIREMENTS.exists(), reason="нет docs/reasoning/02-requirements.md — карта есть только локально")
 
 
 def test_cited_ids_are_real_requirements() -> None:

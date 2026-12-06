@@ -1,4 +1,4 @@
-"""Шлюз: клиент, каталог моделей, бюджеты, учёт расхода (ADR-0012, ADR-0026)."""
+"""Шлюз: клиент, каталог моделей, бюджеты, учёт расхода."""
 
 from chebubryator3000.core.gateway.budgets import BudgetCheck, BudgetManager, BudgetStatus
 from chebubryator3000.core.gateway.catalog import AliasSpec, ModelCatalog, ModelProfile, ToolCallingTraits

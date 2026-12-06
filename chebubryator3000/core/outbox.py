@@ -1,9 +1,9 @@
-"""Аутбокс внешних записей (ADR-0023, FR-TEAM-009, FR-TEAM-011, FR-TEAM-012).
+"""Аутбокс внешних записей (FR-TEAM-009, FR-TEAM-011, FR-TEAM-012).
 
 Любая запись наружу — Jira, Confluence, pull request, сообщение — проходит очередь: «предложено → гейт → отправлено
 → подтверждено». Агент и код-шаг процедуры только формируют предложение; отправляет коннектор — после гейта.
 Гейт бывает детерминированным (правила политики ответили «можно») или человеческим (запрос на одобрение; даёт только
-человек — I-05); запрет политики не перекрывается ничем (I-09). Отправка идемпотентна: у предложения есть ключ, и
+человек —); запрет политики не перекрывается ничем. Отправка идемпотентна: у предложения есть ключ, и
 повторная отправка (сбой сети, 429, перезапуск) не создаёт дубль во внешней системе.
 
 Каждая запись имеет автора, гейт и идентификатор — они лежат в журнале событий (``outbox.*``) и в журнале аудита.
@@ -286,7 +286,7 @@ class OutboxService:
 
     def _policy_context(self, ctx: ToolContext) -> PolicyContext:
         """Обстановка для политики: сессия, правила областей, потолки фреймворков. Без сессии (уведомление, хук) действуют
-        правила владельца и системы — запрет не перестаёт действовать от того, что сессии нет (I-09). Потолок сети не
+        правила владельца и системы — запрет не перестаёт действовать от того, что сессии нет. Потолок сети не
         учитывается — он про сеть песочницы, а коннектор ходит наружу сам, после гейта."""
         core = self.core
         session = core.sessions.get(ctx.session_id) if ctx.session_id else None
@@ -307,7 +307,7 @@ class OutboxService:
         )
 
     def _ask_human(self, item: OutboxItem, ctx: ToolContext, result: dict[str, Any], reason: str) -> OutboxItem:
-        """Человеческий гейт: запрос на одобрение (даёт только человек — I-05), уведомление, событие."""
+        """Человеческий гейт: запрос на одобрение (даёт только человек —), уведомление, событие."""
         interactions = self.core.interactions
         payload, action_hash = interactions.approval_payload(
             action={"tool": f"{item.connector}.{item.action}", "args": item.payload, "item": item.id},
@@ -466,7 +466,7 @@ class OutboxService:
         return sent
 
     def retry(self, item_id: str, by: Actor) -> OutboxItem:
-        """Человек возвращает неудавшееся предложение в очередь (агенту отмена и повтор недоступны — I-05)."""
+        """Человек возвращает неудавшееся предложение в очередь (агенту отмена и повтор недоступны —)."""
         if by.kind != "human":
             raise HumanOnly("Повтор внешней записи возвращает только человек")
         item = self.get(item_id)
@@ -549,7 +549,7 @@ class OutboxService:
         return {"ok": False, "queued": item.status == APPROVED, **base, "error": item.error or f"Внешняя запись не отправлена ({item.status})"}
 
     def _redact(self, value: Any) -> Any:
-        """Значения секретов не попадают в журнал и предложения (I-17)."""
+        """Значения секретов не попадают в журнал и предложения."""
         secrets = self.core.secrets
         if isinstance(value, str):
             return secrets.redact(value)
@@ -638,7 +638,7 @@ def register_outbox_actions(registry: Any, core: Any) -> None:
         return {"ok": True, "task": task.id, "kind": task.kind, "status": task.status, "assignee": "human" if human else "agent"}
 
     registry.register("outbox.enqueue", enqueue, effect=Effect.MODIFY, description="Предложить внешнюю запись коннектору (через гейт аутбокса)")
-    registry.register("task.create", create_task, effect=Effect.ADDITIVE, description="Создать задачу — агенту или человеку; дочерняя — подзадача по режиму декомпозиции (FR-FLOW-006)")
+    registry.register("task.create", create_task, effect=Effect.ADDITIVE, description="Создать задачу — агенту или человеку; дочерняя — подзадача по режиму декомпозиции")
 
 
 def _threshold_only(reasons: list[dict[str, Any]]) -> bool:

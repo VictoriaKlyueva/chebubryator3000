@@ -242,6 +242,36 @@ async def test_chat_json_validates_and_retries(isolated_home):
 
 
 @async_test
+async def test_chat_json_retries_a_reasoning_model_that_spent_the_whole_output_budget(isolated_home):
+    """FR-CORE-022: рассуждающая модель уложила весь лимит вывода в рассуждения и вернула пустой текст — повтор идёт
+    с удвоенным лимитом и просьбой не рассуждать; провайдер, не принявший поднятый лимит, получает следующий запрос
+    в обычном. По-настоящему наблюдалось у провайдера владельца: «создать фреймворк по описанию» дважды падал с
+    пустым ответом — по 49 секунд на попытку, лимит вывода целиком уходил в рассуждения."""
+    from aiohttp import web
+
+    client, server, _, _ = await make(isolated_home.root)
+    schema = {"type": "object", "properties": {"verifiable": {"type": "number"}}, "required": ["verifiable"]}
+    ask = [{"role": "user", "content": "оцени"}]
+    try:
+        server.enqueue(gw.text("", reasoning="долго думаю", finish="length"), gw.text('{"verifiable": 0.7}'))
+        value, attempts = await client.chat_json(ask, schema, alias="fast")
+        assert value == {"verifiable": 0.7} and len(attempts) == 2
+        first, second = server.requests[:2]
+        default = first["max_tokens"]
+        assert second["max_tokens"] == default * 2 and any("ушёл на рассуждения" in str(message.get("content")) for message in second["messages"])
+
+        async def reject_raised(body):
+            return web.json_response({"error": {"message": "max_tokens too large"}}, status=400)
+
+        server.enqueue(gw.text("", finish="length"), gw.handler(reject_raised), gw.text('{"verifiable": 0.6}'))
+        value, attempts = await client.chat_json(ask, schema, alias="fast")
+        assert value == {"verifiable": 0.6} and [request["max_tokens"] for request in server.requests[2:5]] == [default, default * 2, default]
+    finally:
+        await client.close()
+        await server.stop()
+
+
+@async_test
 async def test_embeddings_go_through_gateway(isolated_home):
     """Служебный вызов идёт через шлюз на модель своего назначения из каталога (FR-LLM-003, FR-LLM-009)."""
     client, server, usage, _ = await make(isolated_home.root)

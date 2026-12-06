@@ -42,7 +42,7 @@ GREP_SCHEMA: dict[str, Any] = {
 
 
 def _iter_files(base: Path, ctx: ToolContext, ignore: GitIgnore) -> list[Path]:
-    """Файлы под ``base`` без игнорируемых каталогов, ``.git`` и секретов (I-17: секреты не попадают в контекст модели)."""
+    """Файлы под ``base`` без игнорируемых каталогов, ``.git`` и секретов (секреты не попадают в контекст модели)."""
     out: list[Path] = []
     for path in sorted(base.rglob("*")):
         if any(part == ".git" for part in path.relative_to(base).parts):

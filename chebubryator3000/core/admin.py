@@ -3,7 +3,7 @@
 Правила, секреты, MCP, плагины, хуки, расписание, календари, триггеры, оценка, blueprint, решения, песочница, память,
 процедуры, OpenSpec, аутбокс, профили и бюджеты настраиваются в процессе демона: CLI и веб не открывают журнал ядра
 из второго процесса. Таблица операций явная — ``(домен, операция) → функция (core, args, actor)``; неизвестная
-операция — ошибка. Секреты коннекторов записываются, но наружу отдаются только имена (I-17).
+операция — ошибка. Секреты коннекторов записываются, но наружу отдаются только имена.
 
 Домены ``gateway``, ``core``, ``desktop``, ``doctor`` и ``automaton`` — управление самой установкой из интерфейса
 (FR-UI-018, FR-UI-019, FR-UI-020, FR-UI-021, FR-UI-023, FR-UI-024): модель и ключ, перезапуск ядра, окно приложения и
@@ -403,7 +403,7 @@ def operations() -> Operations:
         },
         "hook": {
             "list": lambda core, args, actor: _need(core.hooks, "hooks").definitions(str(args.get("session_id") or ""), root=_root(args), trusted=_trusted(core, _root(args))),
-            "approve_project": lambda core, args, actor: {"hash": _need(core.hooks, "hooks").approve_project(_root(args), core.identity.owner())},
+            "approve_project": lambda core, args, actor: {"hash": _need(core.hooks, "hooks").approve_project(_root(args), actor)},
         },
         "schedule": {
             "add": lambda core, args, actor: _need(core.scheduler, "scheduler").add(kind=str(args["kind"]), action=dict(args.get("action") or {}), title=str(args.get("title") or ""), cron=str(args.get("cron") or ""), at=args.get("at"), tz=str(args.get("tz") or ""), misfire=str(args.get("misfire") or ""), by=actor),

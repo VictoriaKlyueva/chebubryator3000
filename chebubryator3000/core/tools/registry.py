@@ -215,7 +215,7 @@ class ToolRegistry:
         result.full_output_path = str(full_path)
 
     def save_output(self, text: str, name: str, ctx: ToolContext, *, suffix: str = ".txt") -> Path | None:
-        """Полный вывод — в файл артефактов хода; событие хранит ссылку (ADR-0003)."""
+        """Полный вывод — в файл артефактов хода; событие хранит ссылку."""
         if self.artifacts_dir is None:
             return None
         directory = self.artifacts_dir / (ctx.run_id or "manual")

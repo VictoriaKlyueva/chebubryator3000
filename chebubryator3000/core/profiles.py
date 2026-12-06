@@ -3,7 +3,7 @@
 Профиль — папка ``profiles/<имя>/`` с ``PROFILE.md`` (инструкции; YAML-шапка необязательна) и/или ``profile.yaml``:
 описание, алиас модели, инструменты, навыки, режим разрешений, лимиты, MCP-подключения и профиль разрешений.
 Профиль создаёт агента с заданными ограничениями и используется ролями, субагентами и шагами «агент».
-Ограничения профиля только сужают то, что разрешено сессией и фреймворками (I-09): инструментами меньше,
+Ограничения профиля только сужают то, что разрешено сессией и фреймворками: инструментами меньше,
 режим ниже, пути и сеть уже.
 
 Профиль разрешений (``permissions``) — чтение / запись / запрет по путям (glob относительно рабочей области)
@@ -99,7 +99,7 @@ class PermissionProfile:
         )
 
     def ceilings(self) -> dict[str, Any]:
-        """Потолки для движка политики (I-09): пути и сеть, которыми профиль сузил права сессии."""
+        """Потолки для движка политики: пути и сеть, которыми профиль сузил права сессии."""
         result: dict[str, Any] = {}
         if self.read is not None or self.write is not None or self.deny:
             result["paths"] = {"read": list(self.read or []), "write": list(self.write or []), "deny": list(self.deny), "read_restricted": self.read is not None, "write_restricted": self.write is not None}
@@ -339,7 +339,7 @@ def _profile(row: Any) -> AgentProfile:
 
 
 def mode_ceiling(session_mode: str, profile_mode: str | None) -> str:
-    """Режим хода: профиль может только понизить автономию сессии (I-09)."""
+    """Режим хода: профиль может только понизить автономию сессии."""
     if profile_mode is None:
         return session_mode
     return profile_mode if MODE_LEVEL.get(profile_mode, 99) < MODE_LEVEL.get(session_mode, 0) else session_mode

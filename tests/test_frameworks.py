@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from chebubryator3000.core.agent import RunRequest
+from chebubryator3000.core.api import CoreApi
 from chebubryator3000.core.config import CoreConfig
 from chebubryator3000.core.container import CoreServices
 from chebubryator3000.core.errors import Chebubryator3000Error, HumanOnly
@@ -419,6 +420,10 @@ async def test_installations_are_scoped_deduplicated_and_parameterised(isolated_
         other = core.sessions.create(project_id=project.id, cwd=str(isolated_home.root))
         inherited = registry.effective(other.id, project_id=project.id)
         assert inherited[0].installation.scope == "project" and inherited[0].manifest["validators"]["tests"]["run"] == "just test"
+        assert [item.ref for item in registry.effective(other.id)] == [inherited[0].ref] and [row["scope"] for row in registry.explain(other.id)] == ["project"] * 4  # проект берётся из сессии: проектная установка видна и тому, кто его не назвал
+        api = CoreApi(core)
+        assert api.session(other.id)["frameworks"] == [inherited[0].ref] and [row["id"] for row in await api.frameworks(other.id) if row["effective"]] == ["review-flow"]  # карточка сессии и пометка «действует» — из интерфейса
+        assert [row["id"] for row in await api.frameworks(core.sessions.create(cwd=str(isolated_home.root)).id) if row["effective"]] == []
         assert registry.effective(core.sessions.create(cwd=str(isolated_home.root)).id) == []  # чужой проект — без фреймворка
         rules = registry.rules_for(session.id, project_id=project.id)
         assert [r.effect for r in rules] == ["deny"] and rules[0].source == "framework:review-flow@1.0.0" and rules[0].scope == "session"
@@ -666,6 +671,9 @@ async def test_synthesizer_returns_a_draft_that_still_needs_owner_approval(isola
         server.enqueue(gw.text('{"manifest": {"id": "Bad", "task_kinds": {"x": {"procedure": "nope"}}}}'))
         framework, violations = await registry.synthesize("ещё раз", gateway=core.gateway, by=AGENT)
         assert framework is None and {v.code for v in violations} == {"schema"} and registry.get("Bad") is None
+        server.enqueue(gw.text(json.dumps({"manifest": manifest_of(id="synth", name="Тот же процесс, иначе", rules=[{"kind": "instruction", "text": "Сначала ревью"}])}, ensure_ascii=False)))
+        again, violations = await registry.synthesize("тот же процесс своим словами", gateway=core.gateway, by=AGENT)  # тот же идентификатор — новая версия черновика
+        assert violations == [] and again is not None and again.id == "synth" and registry.pending_version("synth") == "1.0.1" and len(registry.versions("synth")) == 2  # черновик — очередная версия, действующая не тронута
     finally:
         await finish(core, server)
 

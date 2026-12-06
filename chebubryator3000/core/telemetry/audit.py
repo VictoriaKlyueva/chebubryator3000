@@ -61,7 +61,7 @@ class AuditLog:
         ]
 
     def approvals_for(self, action_hash: str) -> list[dict[str, Any]]:
-        """Кто из людей одобрил действие с этим хэшем аргументов (FR-OBS-006, I-05)."""
+        """Кто из людей одобрил действие с этим хэшем аргументов (FR-OBS-006)."""
         return [r for r in self.find(action="approval.granted", limit=5000) if r["detail"].get("action_hash") == action_hash]
 
     def count(self) -> int:

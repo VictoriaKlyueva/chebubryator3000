@@ -1,8 +1,8 @@
-"""Рантаймы песочницы (ADR-0011, ADR-0015): Linux-контейнер (Docker / Podman) с одним образом на Windows и Linux,
+"""Рантаймы песочницы: Linux-контейнер (Docker / Podman) с одним образом на Windows и Linux,
 запасной bubblewrap + seccomp на Linux, WSL2 + bubblewrap на Windows. Рантайм только собирает команду запуска и умеет
 её погасить; политики, журналы и лимиты — в ``SandboxService``.
 
-Гигиена окружения (FR-SBX-004, I-17): в песочницу не передаётся ничего из окружения хоста, кроме явно перечисленных
+Гигиена окружения (FR-SBX-004): в песочницу не передаётся ничего из окружения хоста, кроме явно перечисленных
 небезопасных переменных — ключи провайдеров живут в шлюзе и в песочницу не попадают.
 """
 
@@ -286,7 +286,7 @@ class ContainerRuntime(Runtime):
         env: dict[str, str] = dict(spec.env)
         if spec.network == "allowlist":
             if not self.network_name or not self.proxy_url:
-                raise ValueError("Сеть allowlist требует настроенные network_name и proxy_url в config.yaml (FR-SBX-003)")
+                raise ValueError("Сеть allowlist требует настроенные network_name и proxy_url в config.yaml")
             network = self.network_name
             env.setdefault("HTTP_PROXY", self.proxy_url)
             env.setdefault("HTTPS_PROXY", self.proxy_url)
@@ -411,8 +411,13 @@ def seccomp_filter() -> bytes:
     return b"".join(_BPF.pack(*instruction) for instruction in program)
 
 
-def _filter_file() -> Any:
-    handle = tempfile.TemporaryFile(prefix=_FILTER_PREFIX, suffix=_FILTER_SUFFIX)
+def _filter_file(*, named: bool = False) -> Any:
+    """Файл с фильтром seccomp. ``named`` — поименованный файл на диске для WSL: его открывает по пути оболочка
+    дистрибутива, а безымянный файл (Linux, ``O_TMPFILE``) пути не имеет; на Windows временный файл всегда поименованный."""
+    if named and not sys.platform.startswith("win"):
+        handle = tempfile.NamedTemporaryFile(prefix=_FILTER_PREFIX, suffix=_FILTER_SUFFIX, delete=False)
+    else:
+        handle = tempfile.TemporaryFile(prefix=_FILTER_PREFIX, suffix=_FILTER_SUFFIX)
     handle.write(seccomp_filter())
     handle.flush()  # bwrap читает фильтр через дескриптор операционной системы — буфер Python ему не виден
     return handle
@@ -451,7 +456,7 @@ class BubblewrapRuntime(Runtime):
         writable = spec.isolation != "read-only"
         cwd = workspace if spec.cwd is None else str(spec.cwd.resolve()) if resolve else spec.cwd.as_posix()
         if spec.network == "allowlist":
-            raise ValueError("Для bubblewrap сеть allowlist не реализована: используйте контейнер (FR-SBX-003)")
+            raise ValueError("Для bubblewrap сеть allowlist не реализована: используйте контейнер")
         memory = _memory_bytes(spec.memory)
         argv = [
             self.binary,
@@ -504,7 +509,7 @@ class BubblewrapRuntime(Runtime):
 
 
 class WslRuntime(Runtime):
-    """Windows без Docker: прямой запуск в дистрибутиве WSL2 с bubblewrap и seccomp (ADR-0015, FR-SBX-010). Фильтр —
+    """Windows без Docker: прямой запуск в дистрибутиве WSL2 с bubblewrap и seccomp (FR-SBX-010). Фильтр —
     файл на диске Windows; внутри дистрибутива его открывает оболочка (``exec 9< файл``) и передаёт ``bwrap --seccomp 9``:
     через границу WSL дескрипторы не передаются."""
 
@@ -517,16 +522,20 @@ class WslRuntime(Runtime):
         self._filters: deque[Any] = deque(maxlen=self.KEEP_FILTERS)
         self._probed = False  # успешная самопроверка изоляции: до конца процесса повторять не нужно
 
+    _DRIVE = re.compile(r"^([A-Za-z]:)[\\/](.*)$", re.S)
+
     def to_wsl(self, path: Path) -> str:
-        path = path.resolve()
-        drive, rest = path.drive, path.as_posix()
+        """Путь хоста Windows в записи дистрибутива: ``C:\\Users\\x`` → ``/mnt/c/Users/x``. Букву диска понимает любой хост —
+        на Linux ``C:/…`` не «относительный путь», и разрешать его против текущего каталога нельзя."""
+        text = str(path)
+        drive = path.drive or (match.group(1) if (match := self._DRIVE.match(text)) else "")
         if drive:
-            return f"{self.mount_root}/{drive[0].lower()}{rest[len(drive):]}"
-        return rest.replace("\\", "/")
+            return f"{self.mount_root}/{drive[0].lower()}{text[len(drive):].replace(chr(92), '/')}"
+        return path.resolve().as_posix()
 
     async def available(self) -> tuple[bool, str]:
         """Песочница доступна, только если изоляция в дистрибутиве реально работает: одного наличия ``bwrap`` мало —
-        в реальном дистрибутиве команда падала на неподдерживаемом ключе, а ядро считало рантайм готовым (I-02: отказ
+        в реальном дистрибутиве команда падала на неподдерживаемом ключе, а ядро считало рантайм готовым (отказ
         закрыто, а не ложная готовность). Самопроверка запускает ``true`` в той же изоляции, что и команды агента —
         пространства имён и seccomp-фильтр; неудача повторяется при каждом запросе, успех запоминается до конца процесса."""
         if not shutil.which("wsl.exe"):
@@ -564,9 +573,9 @@ class WslRuntime(Runtime):
 
     def _launch(self, workspace: str, cwd: str, spec: ExecSpec) -> list[str]:
         """Команда запуска в WSL: пути уже в файловой системе дистрибутива, фильтр открывает оболочка (``exec 9< файл``)."""
-        while len(self._filters) >= self.KEEP_FILTERS:  # старшие уже прочитаны — закрыть
-            self._filters.popleft().close()
-        self._filters.append(_filter_file())
+        while len(self._filters) >= self.KEEP_FILTERS:  # старшие уже прочитаны — закрыть и убрать
+            self._discard(self._filters.popleft())
+        self._filters.append(_filter_file(named=True))
         inner = BubblewrapRuntime().command(
             ExecSpec(spec.command, spec.profile, Path(workspace), Path(cwd), "workspace-write" if spec.isolation != "read-only" else "read-only", spec.network, spec.env, spec.cpus, spec.memory, spec.pids_limit, spec.name, spec.run_id, spec.secrets, spec.tty),
             seccomp_fd=9,
@@ -592,9 +601,17 @@ class WslRuntime(Runtime):
     def release(self) -> None:
         return  # файл фильтра нужен bwrap уже после запуска wsl.exe — закрывается следующими запусками или при завершении
 
+    def _discard(self, handle: Any) -> None:
+        """Закрыть файл фильтра и убрать его с диска; ещё занятый (bwrap не отпустил) закроется сам — как прежде."""
+        try:
+            handle.close()
+            Path(handle.name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def close(self) -> None:
         while self._filters:
-            self._filters.popleft().close()
+            self._discard(self._filters.popleft())
 
     def detail(self) -> dict[str, Any]:
         return {"runtime": self.name, "isolated": True, "seccomp": True}

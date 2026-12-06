@@ -1,7 +1,7 @@
 """Схема SQLite (WAL). Каждая миграция — список SQL-операторов; применяется один раз по ``user_version``.
 
 Append-only таблицы (журнал, аудит, журнал исполнения, учёт расхода, ledger решений) защищены триггерами:
-UPDATE и DELETE прерывают транзакцию (I-06, FR-OBS-006). Удаление аудита — только владельцем и с записью
+UPDATE и DELETE прерывают транзакцию (FR-OBS-006). Удаление аудита — только владельцем и с записью
 (``AuditService.purge``), вне триггеров.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 MIGRATIONS: list[list[str]] = [
     # --- миграция 1: фундамент ----------------------------------------------------------------------------
     [
-        # Журнал событий (ADR-0003)
+        # Журнал событий
         """CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL,
@@ -631,7 +631,7 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE agent_profiles ADD COLUMN mcp TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE agent_profiles ADD COLUMN path TEXT NOT NULL DEFAULT ''",
     ],
-    # --- миграция 4: аутбокс — сессия предложения и запрос человека на гейте (FR-TEAM-009, ADR-0023) ----------------
+    # --- миграция 4: аутбокс — сессия предложения и запрос человека на гейте (FR-TEAM-009) ----------------
     [
         "ALTER TABLE outbox ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE outbox ADD COLUMN interaction_id TEXT NOT NULL DEFAULT ''",
@@ -668,7 +668,7 @@ MIGRATIONS: list[list[str]] = [
             events TEXT NOT NULL DEFAULT '[]'
         )""",
     ],
-    # --- миграция 7: журнал отчётов eval — прогоны и сравнения с метриками и интервалами (ADR-0025)
+    # --- миграция 7: журнал отчётов eval — прогоны и сравнения с метриками и интервалами
     [
         """CREATE TABLE IF NOT EXISTS eval_reports (
             id TEXT PRIMARY KEY,

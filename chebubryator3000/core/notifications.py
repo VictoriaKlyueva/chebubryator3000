@@ -114,7 +114,7 @@ class NotificationService:
         self.db.execute("UPDATE notifications SET delivered_to = ? WHERE id = ?", (json.dumps(channels, ensure_ascii=False), nid))
 
     def ack(self, nid: str, by: Actor, channel: str = "") -> Notification:
-        """Подтверждение получения напоминания — с атрибуцией; даёт только человек (агент не подтверждает за владельца, I-05)."""
+        """Подтверждение получения напоминания — с атрибуцией; даёт только человек (агент не подтверждает за владельца)."""
         if by.kind != "human":
             raise HumanOnly("Подтверждение получения напоминания даёт только человек", code="policy.human-only")
         found = self.get(nid)

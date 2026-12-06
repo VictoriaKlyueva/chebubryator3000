@@ -122,6 +122,10 @@ def test_classifier_sees_through_wrappers(workdir):
     assert effect("git push --force origin main") == Effect.DESTROY
     assert effect('psql -c "DROP TABLE users"') == Effect.DESTROY
     assert effect(r"Remove-Item -Recurse C:\Windows\x") == Effect.DESTROY
+    unc = "Remove-Item -Recurse '" + chr(92) * 2 + "server" + chr(92) + "share" + chr(92) + "x'"  # сетевой ресурс в кавычках — на любом хосте
+    assert effect(unc) == Effect.DESTROY and effect("echo x > D:/Windows/x") == Effect.DESTROY
+    if Path(workdir).drive:  # тот же диск в записи Windows — внутри рабочей области
+        assert effect("Remove-Item -Recurse " + str(workdir / "build")) == Effect.MODIFY and effect("echo x > " + str(workdir / "note.txt")) == Effect.MODIFY
     assert effect("rm -rf build") == Effect.MODIFY  # внутри рабочей области — откат по снимку
     assert effect("ls -la") == Effect.READ
     assert effect('bash -c "ls"') == Effect.READ
@@ -147,7 +151,8 @@ def test_classifier_treats_streams_as_streams_and_gives_writes_their_effect(work
     assert verdict("echo line >> log.txt").effect == Effect.ADDITIVE
     assert verdict("echo x > /etc/passwd").effect == Effect.DESTROY
     assert verdict("echo x > ../outside.txt").effect == Effect.DESTROY
-    assert verdict("echo x > /mnt/" + str(workdir)[0].lower() + str(Path(workdir).as_posix())[2:] + "/note.txt").effect == Effect.MODIFY  # тот же диск в записи WSL
+    mounted = "echo x > /mnt/" + str(workdir)[0].lower() + str(Path(workdir).as_posix())[2:] + "/note.txt"
+    assert verdict(mounted).effect == (Effect.MODIFY if Path(workdir).drive else Effect.DESTROY)  # тот же диск в записи WSL — только у рабочей области с буквой диска
     assert verdict("sort < in.txt | head").effect == Effect.READ
     assert verdict("cat <<'EOF' > /dev/null\nrm -rf /\nEOF").effect == Effect.READ
     assert verdict("python3 - <<'EOF' | tee >(gzip > out.gz)\nprint(1)\nEOF").commands == ["python3", "tee", "gzip"]
