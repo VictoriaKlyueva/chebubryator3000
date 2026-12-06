@@ -753,6 +753,7 @@ class FrameworkRegistry:
             "  decision — decider и band_to; hitl — request (approval, review, question, checklist) и role; fanout — over, as, procedure; join.\n"
             "- validators и deciders объявляются отдельно и используются по имени. Решатель: {backend: model, output_schema, thresholds: {pass: выражение}}.\n"
             "  Валидатор: file_exists и exists — paths (список путей); command и lint — run; regex — pattern и paths; checklist — items; action — action.\n"
+            "- max_steps шага агента — с запасом (30 для документов, 80 для реализации): шаг, упёршийся в лимит, считается невыполненным.\n"
             "- Правила — только полями своего вида: instruction — text; permission — effect, tools, match; gate — at, require;\n"
             "  limit — лимиты из control.budgets; decision — point, decider.\n"
             "- action у шага кода — только известное действие: " + ", ".join(sorted(KNOWN_ACTIONS)) + ".\n"
